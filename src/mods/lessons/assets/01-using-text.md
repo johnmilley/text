@@ -1,10 +1,10 @@
 ---
-title: using pt
+title: using text
 ---
 
-# using pt
+# using text
 
-`pt` is a local-first markdown editor: every note is a plain `.md` file on
+`text` is a local-first markdown editor: every note is a plain `.md` file on
 disk (or in your Dropbox, on the mobile/web build), nothing is locked into a
 database, and nothing leaves your machine unless you ask it to. This lesson
 is a tour of what's here.
@@ -24,6 +24,18 @@ is a tour of what's here.
   desktop it opens beside the editor by default; there's a setting to make it
   replace the editor instead (Settings → appearance), which is how it always
   behaves on a phone.
+
+## one file, or just a thought
+
+You don't need a folder. `text notes.md` in a terminal (or "open with…" in a
+file manager) opens that file by itself: no sidebar, nothing about folders,
+and your usual session is untouched for next time. `Alt+N` starts a draft
+straight away, with no name and no dialog; `Shift+Alt+S` gives it a name and
+a place when it deserves one.
+
+Any plain text opens, whatever its encoding. The status bar shows what a file
+uses (say `windows-1252 · CRLF`) and saving keeps it; click there to change it
+or to reopen a file that was guessed wrong.
 
 ## writing and linking
 
@@ -64,20 +76,35 @@ from template** starts a fresh note from one. The picker offers to create
 
 ## writing without the furniture
 
-`Alt+Z` (or F11) is zen mode: fullscreen, chrome hidden. Turn on typewriter
-scrolling in Settings → zen mode and the line you're editing stays pinned at
+`Alt+Z` (or F11, or the feather in the top bar) is writing mode: just the
+words, fullscreen. Move the mouse to the top-right corner for the way out, or
+press the same key again. Turn on typewriter
+scrolling in Settings → writing mode and the line you're editing stays pinned at
 a fixed point on screen — upper third or dead centre, your call — instead of
 crawling down the window as the note grows.
+
+## code and terminals
+
+Source files get line numbers, a fixed-width font, bracket matching, and the
+indentation the file already uses. ``Ctrl+` `` opens a terminal under the
+editor, in the open folder; right-click a folder for "open in terminal" to use
+your own terminal app instead (Settings → files chooses which).
+
+## paper
+
+`Ctrl+Alt+P` exports the open note as a PDF. `Ctrl+Alt+Enter` adds a page
+break, drawn as a dashed band in the editor and the preview.
 
 ## making it yours
 
 `Ctrl+,` opens Settings, now organized into tabs:
 
 - **appearance** — theme, fonts, line width/margins, sidebar side, whether
-  preview replaces the editor, and which icons show in the top bar.
+  preview replaces the editor, button size, the icon pack, names under icons,
+  file extensions, the format toolbar, and which icons show in the top bar.
 - **editing** — vim mode, single-line-break rendering, spellcheck.
-- **zen mode** — the options mentioned above.
-- **files** — daily notes folder, images folder.
+- **writing mode** — the options mentioned above.
+- **files** — daily notes folder, images folder, PDF page size, terminal app.
 - **shortcuts** — every keybinding in the app, individually rebindable:
   click one, press the new combo (needs Ctrl or Alt), done. The reset arrow
   puts it back.

@@ -1,11 +1,15 @@
 mod clipboard;
 mod config;
+mod encoding;
 mod files;
 mod history;
 mod latex;
+mod migrate;
+mod pdf;
 mod query;
 mod render;
 mod search;
+mod terminal;
 mod themes;
 mod watch;
 mod windows;
@@ -34,6 +38,7 @@ fn enable_spellcheck(webview: &tauri::Webview) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    migrate::run(); // before anything opens the config or the webview store
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
@@ -46,8 +51,15 @@ pub fn run() {
         })
         .manage(watch::WatcherState::default())
         .manage(windows::WindowParams::default())
+        .manage(terminal::Shells::default())
+        .on_window_event(|window, event| {
+            use tauri::Manager;
+            if matches!(event, tauri::WindowEvent::Destroyed) {
+                window.state::<terminal::Shells>().close_window(window.label());
+            }
+        })
         .setup(|app| {
-            // `pt <file|dir>` — stash CLI args as the main window's params
+            // `text <file|dir>` — stash CLI args as the main window's params
             use tauri::Manager;
             if let Some(params) = windows::cli_params() {
                 let state = app.state::<windows::WindowParams>();
@@ -59,7 +71,7 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             {
                 use tauri::menu::{AboutMetadata, MenuBuilder, SubmenuBuilder};
-                let app_menu = SubmenuBuilder::new(app, "pt")
+                let app_menu = SubmenuBuilder::new(app, "text")
                     .about(Some(AboutMetadata::default()))
                     .separator()
                     .services()
@@ -94,6 +106,7 @@ pub fn run() {
             files::list_tree,
             files::folder_orders,
             files::read_file,
+            files::set_file_format,
             files::read_image,
             files::write_file,
             files::create_file,
@@ -105,10 +118,19 @@ pub fn run() {
             files::rename_path,
             files::trash_path,
             files::stat_mtime,
+            files::new_draft,
+            files::discard_empty_draft,
+            files::move_file,
             files::read_base64,
             files::write_text_file,
             files::copy_file,
             latex::compile_latex,
+            pdf::export_pdf,
+            terminal::term_open,
+            terminal::term_write,
+            terminal::term_resize,
+            terminal::term_close,
+            terminal::open_terminal,
             clipboard::read_clipboard_image,
             search::search_text,
             search::find_backlinks,

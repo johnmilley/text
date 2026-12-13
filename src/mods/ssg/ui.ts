@@ -142,8 +142,9 @@ export function openPublishDialog(app: TextAPI, folder: string, onlyFile?: strin
         el(
           "div",
           "ssg-note",
-          "assemble the whole folder into one document and open the print dialog — choose " +
-            "“Save as PDF” there. Images are embedded; notes follow the sidebar order.",
+          "the whole folder as one document, with a title page and contents. Images are " +
+            "embedded; notes follow the sidebar order. For a single note by itself, " +
+            "right-click it and choose “export as PDF”.",
         ),
       );
       const row = el("div", "modal-buttons");
@@ -154,8 +155,7 @@ export function openPublishDialog(app: TextAPI, folder: string, onlyFile?: strin
         run(async () => {
           say("building…");
           const { site, files } = await doBuild();
-          await emitPdf(app, files, site, label || "site");
-          say("opening the print dialog…");
+          say((await emitPdf(app, files, site, label || "site")) ?? "cancelled");
         }),
       );
     };

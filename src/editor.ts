@@ -5,11 +5,14 @@ import {
   keymap,
   lineNumbers,
 } from "@codemirror/view";
-import { Compartment, EditorSelection, EditorState, type Extension } from "@codemirror/state";
+import { Compartment, EditorState, type Extension } from "@codemirror/state";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
-import { highlightSelectionMatches, searchKeymap } from "@codemirror/search";
+import { highlightSelectionMatches, search, searchKeymap } from "@codemirror/search";
 import {
   autocompletion,
+  closeBrackets,
+  closeBracketsKeymap,
+  completionKeymap,
   type CompletionContext,
   type CompletionResult,
 } from "@codemirror/autocomplete";
@@ -17,15 +20,19 @@ import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { languages } from "@codemirror/language-data";
 import {
   LanguageDescription,
+  bracketMatching,
   codeFolding,
   foldGutter,
   foldKeymap,
   foldNodeProp,
+  indentOnInput,
+  indentUnit,
 } from "@codemirror/language";
 import type { MarkdownConfig } from "@lezer/markdown";
 import { vim } from "@replit/codemirror-vim";
 import { baseHighlighting, markdownStyling, toggleCheckboxAt, urlAt, wikilinkAt } from "./mdstyle";
 import { imageEmbeds, type ImageResolver } from "./images";
+import { insertLink, setHeading, wrap } from "./mdactions";
 import { tableNextCell, tableNextRow, tablePrevCell } from "./tables";
 import { blockRenderers, type BlockRenderRuntime } from "./blockrender";
 import { livePreview } from "./livepreview";
@@ -75,7 +82,7 @@ const scrollToAnchor = (head: number, anchor: TypewriterAnchor) =>
     ? EditorView.scrollIntoView(head, { y: "start", yMargin: window.innerHeight * 0.28 })
     : EditorView.scrollIntoView(head, { y: "center" });
 
-/** Typewriter scrolling (zen mode): keep the cursor line at a fixed spot while
+/** Typewriter scrolling (writing mode): keep the cursor line at a fixed spot while
  * typing or moving. Dispatched on the next frame — dispatching from inside an
  * update listener is not allowed. */
 const typewriterScroll = (anchor: TypewriterAnchor) =>
@@ -117,6 +124,11 @@ const cmTheme = EditorView.theme({
   ".cm-scroller": {
     fontFamily: "var(--font-editor)",
     lineHeight: "1.65",
+  },
+  "&.cm-codefile .cm-scroller": { fontFamily: "var(--font-code)", lineHeight: "1.5" },
+  "&.cm-codefile .cm-content": { maxWidth: "none", margin: "0", paddingLeft: "8px" },
+  ".cm-matchingBracket": {
+    backgroundColor: "color-mix(in srgb, var(--accent) 28%, transparent)",
   },
   ".cm-content": {
     // a measured column, centered when the pane is wider: --line-width caps
@@ -252,91 +264,46 @@ function wikiCompletions(getNotes: () => NoteRef[], getAttachments?: () => NoteR
 }
 
 /** Wrap the selection in `marker` when something is selected; with an empty
- * selection the keypress falls through and types the character normally
- * (regular markdown editor behaviour for `, like Ctrl+B/I for **‍/*). */
+ * selection the keypress falls through and types the character normally. */
 function wrapIfSelected(marker: string) {
   return (view: EditorView): boolean => {
     if (view.state.selection.ranges.every((r) => r.empty)) return false;
-    return toggleWrap(marker)(view);
+    return wrap(marker)(view);
   };
 }
 
-/** Toggle `marker` (e.g. ** or *) around each selection range. */
-function toggleWrap(marker: string) {
-  return (view: EditorView): boolean => {
-    const len = marker.length;
-    const tr = view.state.changeByRange((range) => {
-      const { from, to } = range;
-      const before = view.state.sliceDoc(Math.max(0, from - len), from);
-      const after = view.state.sliceDoc(to, to + len);
-      if (before === marker && after === marker) {
-        return {
-          changes: [
-            { from: from - len, to: from },
-            { from: to, to: to + len },
-          ],
-          range: EditorSelection.range(from - len, to - len),
-        };
-      }
-      return {
-        changes: [
-          { from, insert: marker },
-          { from: to, insert: marker },
-        ],
-        range: EditorSelection.range(from + len, to + len),
-      };
-    });
-    view.dispatch(tr);
-    return true;
-  };
+/** The indent a code file already uses: a tab, or its smallest run of leading
+ * spaces (2 to 8). Two spaces when it has none to go by. */
+function detectIndent(state: EditorState): string {
+  let best = 0;
+  for (let n = 1; n <= Math.min(state.doc.lines, 400); n++) {
+    const lead = /^(\t| {2,8}(?=\S))/.exec(state.doc.line(n).text)?.[0];
+    if (lead === "\t") return "\t";
+    if (lead && (!best || lead.length < best)) best = lead.length;
+  }
+  return " ".repeat(best || 2);
 }
 
-/** Markdown link from the selection: [sel](cursor), or [cursor](sel) when the
- * selection is already a URL. */
-function insertLink(view: EditorView): boolean {
-  const tr = view.state.changeByRange((range) => {
-    const sel = view.state.sliceDoc(range.from, range.to);
-    if (URL_RE.test(sel)) {
-      return {
-        changes: { from: range.from, to: range.to, insert: `[](${sel})` },
-        range: EditorSelection.cursor(range.from + 1),
-      };
-    }
-    return {
-      changes: { from: range.from, to: range.to, insert: `[${sel}]()` },
-      range: EditorSelection.cursor(range.from + sel.length + 3),
-    };
-  });
-  view.dispatch(tr);
-  return true;
-}
-
-/** Set the selected lines to ATX heading `level`; same level toggles off. */
-function setHeading(level: number) {
-  return (view: EditorView): boolean => {
-    const { state } = view;
-    const changes: { from: number; to: number; insert: string }[] = [];
-    const seen = new Set<number>();
-    for (const range of state.selection.ranges) {
-      const last = state.doc.lineAt(range.to).number;
-      for (let n = state.doc.lineAt(range.from).number; n <= last; n++) {
-        if (seen.has(n)) continue;
-        seen.add(n);
-        const line = state.doc.line(n);
-        if (!line.text && seen.size > 1) continue; // skip blanks in multi-line selections
-        const m = /^(#{1,6})\s+/.exec(line.text);
-        const insert = m && m[1].length === level ? "" : "#".repeat(level) + " ";
-        changes.push({ from: line.from, to: line.from + (m?.[0].length ?? 0), insert });
-      }
-    }
-    view.dispatch({ changes });
-    return true;
-  };
-}
+/** What a source file gets on top of its language: it is read in lines and
+ * columns, so it has numbers, its own font, and no wrapping or measure. */
+const codeMode = (state: EditorState): Extension => [
+  lineNumbers(),
+  EditorView.editorAttributes.of({ class: "cm-codefile" }),
+  EditorView.contentAttributes.of({ spellcheck: "false", autocorrect: "off" }),
+  bracketMatching(),
+  closeBrackets(),
+  indentOnInput(),
+  indentUnit.of(detectIndent(state)),
+  autocompletion({ icons: false }),
+  keymap.of([...closeBracketsKeymap, ...completionKeymap]),
+];
 
 export class Editor {
   view: EditorView;
   private lang = new Compartment();
+  private wrapping = new Compartment();
+  /** `[[` completion in prose; code files bring their own (codeMode) */
+  private completion = new Compartment();
   private vimMode = new Compartment();
   private typewriter = new Compartment();
   private lineNos = new Compartment();
@@ -361,6 +328,11 @@ export class Editor {
     });
   }
 
+  private proseCompletion(): Extension {
+    const { getNotes, getAttachments } = this.callbacks;
+    return autocompletion({ override: [wikiCompletions(getNotes, getAttachments)], icons: false });
+  }
+
   private extensions(): Extension[] {
     const cbs = this.callbacks;
     return [
@@ -375,7 +347,8 @@ export class Editor {
       // collapses any multi-range selection back down to one
       EditorState.allowMultipleSelections.of(true),
       drawSelection(),
-      EditorView.lineWrapping,
+      this.wrapping.of(EditorView.lineWrapping),
+      search({ top: true }),
       this.lineNos.of(this.lineNumbersOn ? lineNumbers() : []),
       this.activeLine.of(this.highlightLineOn ? highlightActiveLine() : []),
       this.spellcheck.of(spellAttrs(this.spellcheckOn)),
@@ -384,7 +357,7 @@ export class Editor {
       codeFolding({ placeholderText: "⋯" }),
       foldGutter(),
       highlightSelectionMatches(),
-      autocompletion({ override: [wikiCompletions(cbs.getNotes, cbs.getAttachments)], icons: false }),
+      this.completion.of(this.proseCompletion()),
       keymap.of([
         {
           key: "Mod-s",
@@ -393,9 +366,9 @@ export class Editor {
             return true;
           },
         },
-        { key: "Mod-b", run: toggleWrap("**") },
-        { key: "Mod-i", run: toggleWrap("*") },
-        { key: "Mod-Shift-x", run: (view) => this.markdownish && toggleWrap("~~")(view) },
+        { key: "Mod-b", run: (view) => this.markdownish && wrap("**")(view) },
+        { key: "Mod-i", run: (view) => this.markdownish && wrap("*")(view) },
+        { key: "Mod-Shift-x", run: (view) => this.markdownish && wrap("~~")(view) },
         { key: "Mod-k", run: (view) => this.markdownish && insertLink(view) },
         // ` around a selection makes it inline code (empty selection types `)
         { key: "`", run: (view) => this.markdownish && wrapIfSelected("`")(view) },
@@ -581,7 +554,11 @@ export class Editor {
   private async applyLanguage(filename: string) {
     if (isMarkdownish(filename)) {
       this.view.dispatch({
-        effects: this.lang.reconfigure([
+        effects: [
+          this.wrapping.reconfigure(EditorView.lineWrapping),
+          this.completion.reconfigure(this.proseCompletion()),
+          this.lineNos.reconfigure(this.lineNumbersOn ? lineNumbers() : []),
+          this.lang.reconfigure([
           // markdownLanguage = commonmark + GFM (tables, strikethrough, task lists)
           markdown({ base: markdownLanguage, codeLanguages: languages, extensions: proseFolding }),
           markdownStyling(),
@@ -592,19 +569,25 @@ export class Editor {
           this.callbacks.blockRender
             ? blockRenderers(this.callbacks.blockRender, this.liveOn)
             : [],
-        ]),
+          ]),
+        ],
       });
       return;
     }
+    const apply = (language: Extension) =>
+      this.view.dispatch({
+        effects: [
+          this.wrapping.reconfigure([]),
+          this.completion.reconfigure([]),
+          this.lineNos.reconfigure([]), // codeMode always numbers its lines
+          this.lang.reconfigure([language, codeMode(this.view.state)]),
+        ],
+      });
+    apply([]);
     const desc = LanguageDescription.matchFilename(languages, filename);
-    if (!desc) {
-      this.view.dispatch({ effects: this.lang.reconfigure([]) });
-      return;
-    }
+    if (!desc) return;
     const support = await desc.load();
-    if (this.currentFile === filename) {
-      this.view.dispatch({ effects: this.lang.reconfigure(support) });
-    }
+    if (this.currentFile === filename) apply(support);
   }
 
   /** Replace content in place (external reload), keeping the cursor put. */
@@ -636,6 +619,7 @@ export class Editor {
   setLineNumbers(on: boolean) {
     if (on === this.lineNumbersOn) return;
     this.lineNumbersOn = on;
+    if (!this.markdownish) return; // code files always have them
     this.view.dispatch({ effects: this.lineNos.reconfigure(on ? lineNumbers() : []) });
   }
 
@@ -667,7 +651,7 @@ export class Editor {
     });
   }
 
-  /** Zen mode: keep the cursor line at its anchor spot while editing. */
+  /** Writing mode: keep the cursor line at its anchor spot while editing. */
   setTypewriter(on: boolean, anchor: TypewriterAnchor = this.typewriterAnchor) {
     if (on === this.typewriterOn && anchor === this.typewriterAnchor) return;
     this.typewriterOn = on;

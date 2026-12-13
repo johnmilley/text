@@ -181,6 +181,53 @@ fn add_highlights(events: Vec<Event>) -> Vec<Event> {
     out
 }
 
+/// The explicit page break. `<!-- pagebreak -->` is what the app inserts (other
+/// markdown renderers show nothing); `\\newpage` is the pandoc/LaTeX spelling.
+/// Keep in step with PAGE_BREAK_RE in src/mdactions.ts.
+fn is_page_break(source: &str) -> bool {
+    let s = source.trim();
+    if matches!(s, "\\newpage" | "\\pagebreak") {
+        return true;
+    }
+    s.strip_prefix("<!--")
+        .and_then(|s| s.strip_suffix("-->"))
+        .is_some_and(|s| matches!(s.trim(), "pagebreak" | "page break" | "page-break"))
+}
+
+const PAGE_BREAK_HTML: &str = "<div class=\"page-break\" role=\"separator\"></div>\n";
+
+/// Replace blocks that are nothing but a page break with a marker the preview
+/// draws and print styles break on.
+fn add_page_breaks(events: Vec<Event>) -> Vec<Event> {
+    let mut out: Vec<Event> = Vec::with_capacity(events.len());
+    let mut open: Option<usize> = None; // index in `out` of the block's start
+    for ev in events {
+        match &ev {
+            Event::Start(Tag::Paragraph | Tag::HtmlBlock) => open = Some(out.len()),
+            Event::End(TagEnd::Paragraph | TagEnd::HtmlBlock) => {
+                if let Some(start) = open.take() {
+                    let mut source = String::new();
+                    let plain = out[start + 1..].iter().all(|e| match e {
+                        Event::Text(t) | Event::Html(t) => {
+                            source.push_str(t);
+                            true
+                        }
+                        _ => false,
+                    });
+                    if plain && is_page_break(&source) {
+                        out.truncate(start);
+                        out.push(Event::Html(PAGE_BREAK_HTML.into()));
+                        continue;
+                    }
+                }
+            }
+            _ => {}
+        }
+        out.push(ev);
+    }
+    out
+}
+
 /// HTML for a preview embed: remote images pass through; local images become
 /// `<img data-embed>` for the consumer to resolve; anything else becomes an
 /// in-app link carrying the raw target in `data-path`.
@@ -236,7 +283,7 @@ fn preview_embed_html(dest: &str, alt: &str, wiki: bool) -> String {
 pub fn render_preview_html(text: &str, single_line_breaks: bool) -> String {
     let mut events: Vec<Event> = Parser::new_ext(text, MD_OPTIONS).collect();
     add_heading_ids(&mut events);
-    let mut events = add_highlights(events);
+    let mut events = add_page_breaks(add_highlights(events));
     // WYSIWYG line breaks: a single newline in the source is a CommonMark soft
     // break (renders as a space, joining lines into one paragraph). When the
     // user opts in, promote every soft break to a hard <br> so the rendered
@@ -373,6 +420,24 @@ mod tests {
     fn highlight_never_crosses_a_block() {
         let html = render_preview_html("start ==here\n\nnot closed== end", false);
         assert!(!html.contains("<mark>"), "{html}");
+    }
+
+    #[test]
+    fn page_breaks_become_markers() {
+        for source in ["<!-- pagebreak -->", "\\newpage", "<!--page break-->"] {
+            let html = render_preview_html(&format!("one\n\n{source}\n\ntwo"), false);
+            assert_eq!(html.matches("class=\"page-break\"").count(), 1, "{source}: {html}");
+            assert!(html.contains("<p>one</p>") && html.contains("<p>two</p>"), "{html}");
+        }
+        for source in ["about \\newpage here", "`\\newpage`", "<!-- a note to self -->"] {
+            assert!(!render_preview_html(source, false).contains("page-break"), "{source}");
+        }
+    }
+
+    #[test]
+    fn footnotes_render() {
+        let html = render_preview_html("words[^1] here\n\n[^1]: the note\n", false);
+        assert!(html.contains("footnote-reference") && html.contains("footnote-definition"), "{html}");
     }
 
     #[test]

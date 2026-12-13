@@ -4,7 +4,7 @@
  *   markdown — the whole book as one .md file (frontmatter + `#` chapters,
  *              `* * *` scene breaks): hand it to pandoc, an editor, an LLM…
  *   print    — the book laid out as pages (title page, each chapter on a new
- *              page) through the system print dialog → "Save as PDF".
+ *              page) saved as a PDF.
  */
 
 import { chapterHeading, type Chapter, type Settings } from "./model";
@@ -72,23 +72,4 @@ body { margin: 0; font-family: "${s.font === "Courier New" ? "Georgia" : s.font}
 p { orphans: 2; widows: 2; }
 h1, h2, h3, .chapter-number { break-after: avoid; }
 </style></head><body>${body}</body></html>`;
-}
-
-/** Hand an HTML document to the print dialog via a hidden iframe. */
-export function printHtml(html: string): void {
-  const iframe = document.createElement("iframe");
-  iframe.setAttribute("style", "position:fixed;right:0;bottom:0;width:0;height:0;border:0;");
-  document.body.appendChild(iframe);
-  const idoc = iframe.contentDocument!;
-  idoc.open();
-  idoc.write(html);
-  idoc.close();
-  setTimeout(() => {
-    try {
-      iframe.contentWindow?.focus();
-      iframe.contentWindow?.print();
-    } finally {
-      setTimeout(() => iframe.remove(), 2000);
-    }
-  }, 400);
 }

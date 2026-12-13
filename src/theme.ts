@@ -44,6 +44,7 @@ export function applyTheme(theme: Theme) {
     root.style.setProperty(`--font-${token}`, theme.fonts[token] ?? fallback);
   }
   if (editorFontOverride) root.style.setProperty("--font-editor", editorFontOverride);
+  applyCodeFont();
   root.dataset.dark = String(theme.dark);
   // browser / iOS status-bar tint follows the theme's chrome colour, and
   // color-scheme keeps native controls (scrollbars, pickers) in step
@@ -61,6 +62,28 @@ export function applyTheme(theme: Theme) {
   style.textContent = theme.css ?? "";
 }
 
+/** Source files need fixed-width columns: use the editor font when it is
+ * monospaced, else a bundled one. */
+function applyCodeFont() {
+  const root = document.documentElement.style;
+  const font = root.getPropertyValue("--font-editor");
+  root.setProperty(
+    "--font-code",
+    /monospace/.test(font) ? font : "'JetBrains Mono', ui-monospace, monospace",
+  );
+}
+
+/** UI button size: `--btn` is the square every icon button occupies (28px at
+ * 1×). Icons grow more slowly than the button around them, or a 2× bar
+ * would be all glyph and no air. */
+export function setButtonScale(scale: number) {
+  const s = Math.min(4, Math.max(1, scale || 1));
+  const root = document.documentElement.style;
+  root.setProperty("--btn", `${Math.round(28 * s)}px`);
+  root.setProperty("--icon", `${Math.round(17 * (1 + (s - 1) * 0.5))}px`);
+  root.setProperty("--strip", `${Math.round(30 * (1 + (s - 1) * 0.35))}px`);
+}
+
 /** Set (or with null/"" clear) the editor font override and apply it now. */
 export function setEditorFont(stack: string | null) {
   editorFontOverride = stack || null;
@@ -69,6 +92,7 @@ export function setEditorFont(stack: string | null) {
     "--font-editor",
     editorFontOverride ?? currentTheme?.fonts.editor ?? FONT_DEFAULTS.editor,
   );
+  applyCodeFont();
 }
 
 export function setEditorMargin(px: number) {

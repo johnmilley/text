@@ -272,6 +272,32 @@ const highlights = ViewPlugin.fromClass(
   { decorations: (v) => v.decorations },
 );
 
+// footnote references and entry labels: [^1]
+const FOOTNOTE_RE = /\[\^[^\]\s]+\]:?/g;
+
+const footnoteDecorator = new MatchDecorator({
+  regexp: FOOTNOTE_RE,
+  decorate(add, from, to, match, view) {
+    // `[^1]:` opening a line labels the entry; anywhere else it's a reference
+    const entry = match[0].endsWith(":") && view.state.doc.lineAt(from).from === from;
+    const end = !entry && match[0].endsWith(":") ? to - 1 : to;
+    add(from, end, Decoration.mark({ class: entry ? "cm-footnote-label" : "cm-footnote-ref" }));
+  },
+});
+
+const footnotes = ViewPlugin.fromClass(
+  class {
+    decorations: DecorationSet;
+    constructor(view: EditorView) {
+      this.decorations = footnoteDecorator.createDeco(view);
+    }
+    update(update: ViewUpdate) {
+      this.decorations = footnoteDecorator.updateDeco(update, this.decorations);
+    }
+  },
+  { decorations: (v) => v.decorations },
+);
+
 // task-list checkboxes: `- [ ]` / `- [x]`, clickable (toggled in editor.ts)
 const CHECKBOX_RE = /^(\s*(?:[-*+]|\d+[.)])\s+)\[[ xX]\](?=\s|$)/g;
 
@@ -317,7 +343,7 @@ export function toggleCheckboxAt(view: EditorView, pos: number): boolean {
 
 /** Extensions for markdown documents. */
 export function markdownStyling(): Extension {
-  return [lineStyles, inlineCode, frontmatter, wikilinks, hashtags, highlights, checkboxes];
+  return [lineStyles, inlineCode, frontmatter, wikilinks, hashtags, highlights, footnotes, checkboxes];
 }
 
 /** The shared highlight style (markdown inline + generic code tokens). */

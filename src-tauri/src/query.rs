@@ -137,7 +137,7 @@ fn walk(root: &Path, dir: &Path, depth: usize, out: &mut Vec<NoteMeta>) {
         if meta.as_ref().map(|m| m.len()).unwrap_or(0) > MAX_FILE_BYTES {
             continue;
         }
-        let Ok(text) = fs::read_to_string(&path) else { continue };
+        let Some(text) = crate::encoding::read_text(&path) else { continue };
         let (fields, tags, tasks) = parse_note(&text);
         let rel = path
             .strip_prefix(root)

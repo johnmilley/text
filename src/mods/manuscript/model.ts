@@ -100,9 +100,10 @@ export function splitFrontmatter(text: string): { meta: Record<string, string>; 
   return { meta, body: text.slice(m[0].length) };
 }
 
-/** Private notes never reach the manuscript: `<!-- … -->` and `%% … %%`. */
+/** Private notes never reach the manuscript: `<!-- … -->` and `%% … %%`.
+ * A page break is spelled as a comment but is an instruction, so it stays. */
 export const stripComments = (text: string) =>
-  text.replace(/[ \t]*<!--[\s\S]*?-->/g, "").replace(/[ \t]*%%[\s\S]*?%%/g, "");
+  text.replace(/[ \t]*<!--(?!\s*page[ -]?break\s*-->)[\s\S]*?-->/g, "").replace(/[ \t]*%%[\s\S]*?%%/g, "");
 
 /** Remove a leading ATX heading line; returns its text when there was one. */
 function liftHeading(body: string): { heading: string | null; rest: string } {

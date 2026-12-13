@@ -1,3 +1,4 @@
+import "./migrate"; // first: renames stored keys before any module reads them
 import type { EditorState } from "@codemirror/state";
 import * as api from "./api";
 import * as platform from "./platform";
@@ -12,6 +13,7 @@ import {
   openUrl,
   pickFile,
   pickFolder,
+  pickSavePath,
   revealItemInDir,
   setFullscreen,
 } from "./platform";
@@ -19,7 +21,11 @@ import { webBootstrap } from "./webboot";
 import "./fonts";
 import { Editor, type NoteRef } from "./editor";
 import { initMdKeyBar } from "./mdkeybar";
-import { applyTheme, setEditorFont, setEditorMargin, setFontSize, setLineWidth, setUiFontSize } from "./theme";
+import { drawIcons, iconEl, setIcon, setIconPack } from "./icons";
+import { FORMAT, footnote, insertPageBreak, type MdAction, TOOLBAR_GROUPS } from "./mdactions";
+import { hideTerminal, initTerminal, newShell, refreshTerminal, showTerminal, terminalOpen } from "./terminal";
+import { paperSize, printDocument, writePdf, writesPdfDirectly } from "./pdfexport";
+import { applyTheme, setButtonScale, setEditorFont, setEditorMargin, setFontSize, setLineWidth, setUiFontSize } from "./theme";
 import {
   closeModal,
   confirmBox,
@@ -77,6 +83,13 @@ let editor: Editor;
 // localStorage is shared between windows — only the main window persists
 // its session (tabs, last file); spawned windows are ephemeral.
 const isMain = isMainWindow();
+/** Launched as `text <file>`: this window is for that file, so it leaves the
+ * last session's tabs alone for the next plain launch. */
+let oneOff = false;
+/** Startup draws the tab strip before it has read the saved session; nothing
+ * may be written back until then. */
+let sessionRead = false;
+const keepsSession = () => isMain && !oneOff && sessionRead;
 
 const isMac = /Mac/i.test(navigator.platform);
 
@@ -143,20 +156,8 @@ let pane2Dirty = false;
 let pane2Saving = false;
 let pane2SaveTimer: number | undefined;
 
-// one-time migration from the pre-rename "text.*" localStorage keys, so an
-// existing install doesn't appear to lose its open tabs/expanded folders/
-// recents after the rename. Must run before anything below reads them.
-for (const key of ["expanded", "tabs", "activeTab", "lastFile", "recentFiles"]) {
-  const newKey = `pt.${key}`;
-  const oldKey = `text.${key}`;
-  if (localStorage.getItem(newKey) === null) {
-    const v = localStorage.getItem(oldKey);
-    if (v !== null) localStorage.setItem(newKey, v);
-  }
-}
-
 const expanded = new Set<string>(
-  JSON.parse(localStorage.getItem("pt.expanded") ?? "[]"),
+  JSON.parse(localStorage.getItem("text.expanded") ?? "[]"),
 );
 
 // ---------------------------------------------------------------- helpers
@@ -180,46 +181,23 @@ const stem = (name: string) => name.replace(/\.[^.]+$/, "");
 
 const isNote = (name: string) => /\.(md|markdown|mdown)$/i.test(name);
 
-// Faint filetype glyphs in the tree (à la VS Code / Scrivener) — just enough
-// to tell notes from images/pdfs/code at a glance. Inner markup per category;
-// the wrapping <svg> and the muted colour come from renderEntry/CSS.
-const ICON_PATHS: Record<string, string> = {
-  note: '<path d="M4 2h6l3 3v9H4z"/><path d="M10 2v3h3" stroke-linejoin="round"/><path d="M6 8h5M6 10.5h5" stroke-linecap="round"/>',
-  image: '<rect x="2.5" y="3.5" width="11" height="9" rx="1"/><circle cx="6" cy="6.5" r="1"/><path d="M3 11l3-2.5 2.5 2 2-1.5L13 11" stroke-linejoin="round"/>',
-  pdf: '<path d="M4 2h6l3 3v9H4z"/><path d="M10 2v3h3" stroke-linejoin="round"/><path d="M6 11.5h4" stroke-linecap="round"/>',
-  audio: '<path d="M6 10V4l6-1.2v6" /><circle cx="4.5" cy="10.5" r="1.6"/><circle cx="10.5" cy="8.8" r="1.6"/>',
-  video: '<rect x="2.5" y="4" width="11" height="8" rx="1"/><path d="M7 6.5l3 1.5-3 1.5z" stroke-linejoin="round"/>',
-  code: '<path d="M6 5.5L3 8l3 2.5M10 5.5L13 8l-3 2.5" stroke-linecap="round" stroke-linejoin="round"/>',
-  file: '<path d="M4 2h6l3 3v9H4z"/><path d="M10 2v3h3" stroke-linejoin="round"/>',
-};
-
-function fileIconKind(name: string): keyof typeof ICON_PATHS {
+/** Which icon a file gets in the tree, so types read apart at a glance. */
+function fileIconKind(name: string): string {
   if (isNote(name)) return "note";
   if (isPdfFile(name)) return "pdf";
   if (isViewableImage(name) || /\.svg$/i.test(name)) return "image";
   if (isAudioFile(name)) return "audio";
   if (isVideoFile(name)) return "video";
-  if (/\.(js|ts|jsx|tsx|py|rs|go|c|h|cpp|java|rb|sh|css|html?|json|toml|ya?ml|sql|lua|php)$/i.test(name))
+  if (isTable(name)) return "data";
+  if (/\.([cm]?[jt]sx?|py|rs|go|[ch](pp|xx)?|cs|java|kts?|swift|rb|sh|bash|zsh|fish|css|scss|html?|vue|svelte|json|toml|ya?ml|xml|sql|lua|php|pl|r|jl|hs|zig|tex)$/i.test(name))
     return "code";
   return "file";
 }
 
-function fileIcon(name: string): SVGElement {
-  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  svg.setAttribute("class", "tree-icon");
-  svg.setAttribute("viewBox", "0 0 16 16");
-  svg.setAttribute("width", "13");
-  svg.setAttribute("height", "13");
-  svg.setAttribute("fill", "none");
-  svg.setAttribute("stroke", "currentColor");
-  svg.setAttribute("stroke-width", "1.2");
-  svg.innerHTML = ICON_PATHS[fileIconKind(name)];
-  return svg;
-}
-
 const isTable = (name: string) => /\.(csv|tsv)$/i.test(name);
 
-const parentOf = (p: string) => p.slice(0, p.lastIndexOf("/"));
+// Windows paths arrive with backslashes
+const parentOf = (p: string) => p.slice(0, Math.max(p.lastIndexOf("/"), p.lastIndexOf("\\")));
 
 function today(): string {
   const d = new Date();
@@ -282,12 +260,6 @@ const hideIssue = () => {
 
 const tableShown = () => !$("#table-view").hidden;
 
-// eye = "show preview" (while editing); pencil = "back to editing" (while previewing)
-const EYE_ICON =
-  '<svg width="17" height="17" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M1 8s2.6-4.3 7-4.3S15 8 15 8s-2.6 4.3-7 4.3S1 8 1 8z"/><circle cx="8" cy="8" r="1.7"/></svg>';
-const EDIT_ICON =
-  '<svg width="17" height="17" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"><path d="M10.8 2.4l2.8 2.8-7.3 7.3-3.3.5.5-3.3z"/><path d="M9.4 3.8l2.8 2.8" stroke-linecap="round"/></svg>';
-
 const isMarkdownishPath = (p: string): boolean => {
   const name = p.split("/").pop()!;
   return isNote(name) || /\.(txt|text)$/i.test(name) || !name.includes(".");
@@ -295,7 +267,8 @@ const isMarkdownishPath = (p: string): boolean => {
 
 function updateStatus() {
   const shown = focusedPane === 2 && pane2Path ? pane2Path : currentPath;
-  const title = shown ? `pt — ${rel(shown)}` : "pt";
+  const shownName = shown && (rel(shown) === shown ? baseName(shown) : rel(shown));
+  const title = shownName ? `${displayName(shownName)} — text` : "text";
   document.title = title;
   $("#titlebar-title").textContent = title;
   const tableBtn = $("#btn-table");
@@ -315,11 +288,56 @@ function updateStatus() {
   const canPreview = !!currentPath && isMarkdownishPath(currentPath);
   ev.hidden = !canPreview || !config.toolbar_preview;
   if (canPreview) {
-    ev.innerHTML = previewOn() ? EDIT_ICON : EYE_ICON;
+    // the eye shows the preview; the pencil goes back to editing
+    setIcon(ev.querySelector("[data-icon]")!, previewOn() ? "edit" : "preview");
+    ev.querySelector(".btn-label")!.textContent = previewOn() ? "edit" : "preview";
     ev.title = previewOn() ? "Back to editing (Ctrl+Shift+M)" : "Preview (Ctrl+Shift+M)";
     ev.classList.toggle("active", previewOn());
   }
+  $("#formatbar").hidden = !config.format_toolbar || !formatTarget() || isPhone();
   updateStatusBar();
+}
+
+/** The editor the markdown buttons act on, or null when what's in front isn't
+ * prose (code, media, an empty tab). */
+function formatTarget(): Editor | null {
+  if (focusedPane === 2 && pane2Path) return isMarkdownishPath(pane2Path) ? activeEditor() : null;
+  if (!currentPath || viewingImage || viewingAudio || viewingPdf) return null;
+  return isMarkdownishPath(currentPath) ? editor : null;
+}
+
+const format = (action: MdAction) => {
+  const ed = formatTarget();
+  if (ed) action(ed.view);
+};
+
+function buildFormatBar() {
+  $("#formatbar").replaceChildren(
+    ...TOOLBAR_GROUPS.map((ids) => {
+      const group = document.createElement("div");
+      group.className = "fb-group";
+      for (const id of ids) {
+        const { icon, label, run } = FORMAT[id];
+        const b = document.createElement("button");
+        b.title = label;
+        b.setAttribute("aria-label", label);
+        const text = document.createElement("span");
+        text.className = "btn-label";
+        text.textContent = label;
+        b.append(iconEl(icon), text);
+        b.addEventListener("mousedown", (e) => e.preventDefault()); // keep the selection
+        b.addEventListener("click", () => format(run));
+        group.append(b);
+      }
+      return group;
+    }),
+  );
+}
+
+function toggleFormatBar() {
+  config.format_toolbar = !config.format_toolbar;
+  updateStatus();
+  void api.saveConfig(config);
 }
 
 // ---------------------------------------------------------------- status bar
@@ -355,7 +373,7 @@ function updateStatusBar() {
   if (!path || viewingImage || viewingAudio || viewingPdf) {
     $("#sb-counts").textContent = "";
     $("#sb-cursor").textContent = "";
-    $<HTMLButtonElement>("#sb-mode").hidden = true;
+    $("#sb-mode").hidden = $("#sb-format").hidden = true;
     return;
   }
   const cur = ed.cursorStatus();
@@ -377,11 +395,86 @@ function updateStatusBar() {
     }, 200);
   }
 
+  const fmt = fileFormats.get(path);
+  $("#sb-format").hidden = !fmt;
+  if (fmt) $("#sb-format").textContent = `${fmt.encoding} · ${fmt.eol}`;
+
   const mode = $<HTMLButtonElement>("#sb-mode");
   mode.hidden = !isMarkdownishPath(path);
   mode.textContent = config.live_preview ? "live" : "source";
   mode.classList.toggle("active", config.live_preview);
   bar.classList.toggle("dirty", focusedPane === 2 ? pane2Dirty : dirty);
+}
+
+// ---------------------------------------------------------------- encodings
+
+/** path → how it is stored on disk, for the status bar and the picker. */
+const fileFormats = new Map<string, { encoding: string; eol: string }>();
+
+/** Every read of a document goes through here so its format is known. */
+async function readDoc(path: string, encoding?: string): Promise<api.FileContent> {
+  const file = await api.readFile(path, encoding);
+  fileFormats.set(path, { encoding: file.encoding, eol: file.eol });
+  return file;
+}
+
+/** A save had to leave the file's old encoding behind: say so once. */
+function noteConversion(path: string, from: string | null) {
+  if (!from) return;
+  const fmt = fileFormats.get(path);
+  if (fmt) fmt.encoding = "UTF-8";
+  showIssue(`saved as UTF-8: this file now has characters ${from} can't hold`, [
+    { label: "ok", run: hideIssue },
+  ]);
+}
+
+const ENCODINGS = [
+  "UTF-8", "UTF-8 BOM", "UTF-16LE", "UTF-16BE", "windows-1252", "ISO-8859-2", "ISO-8859-15",
+  "windows-1250", "windows-1251", "windows-1253", "windows-1254", "windows-1255", "windows-1256",
+  "KOI8-R", "KOI8-U", "macintosh", "Shift_JIS", "EUC-JP", "EUC-KR", "gb18030", "Big5",
+];
+
+/** Reopen the file as another encoding (when the guess was wrong), or choose
+ * what it is saved as. */
+async function pickFormat() {
+  const second = focusedPane === 2 && !!pane2Path;
+  const path = second ? pane2Path : currentPath;
+  const fmt = path && fileFormats.get(path);
+  if (!path || !fmt) return;
+  const web = !platform.isTauri;
+  const writable = web ? ENCODINGS.filter((e) => /^(UTF|windows|ISO|KOI8|mac)/.test(e)) : ENCODINGS;
+  const chosen = await pick(
+    [
+      ...["LF", "CRLF"].filter((e) => e !== fmt.eol).map((e) => ({
+        label: `use ${e} line endings`,
+        detail: e === "LF" ? "Linux, macOS" : "Windows",
+        value: `eol ${e}`,
+      })),
+      ...writable.filter((e) => e !== fmt.encoding).map((e) => ({ label: `save as ${e}`, value: `save ${e}` })),
+      ...writable.map((e) => ({ label: `reopen as ${e}`, detail: "if the text looks wrong", value: `open ${e}` })),
+    ],
+    { placeholder: `${baseName(path)}: ${fmt.encoding}, ${fmt.eol}` },
+  );
+  if (!chosen) return;
+  const [what, name] = [chosen.value.slice(0, chosen.value.indexOf(" ")), chosen.value.slice(chosen.value.indexOf(" ") + 1)];
+  const flush = second ? savePane2 : save;
+  try {
+    if (what === "open") {
+      if (!(await flush())) return; // rereading would drop unsaved edits
+      const file = await readDoc(path, name);
+      (second ? editor2! : editor).openDoc(file.content, baseName(path));
+      if (second) pane2Mtime = file.mtime;
+      else currentMtime = file.mtime;
+    } else {
+      await api.setFileFormat(path, what === "save" ? name : null, what === "eol" ? name : null);
+      if (what === "save") fmt.encoding = name;
+      else fmt.eol = name;
+      await flush();
+    }
+  } catch (err) {
+    showIssue(String(err), [{ label: "ok", run: hideIssue }]);
+  }
+  updateStatusBar();
 }
 
 // ---------------------------------------------------------------- file tree
@@ -407,15 +500,15 @@ function renderEntry(entry: api.Entry, depth: number): HTMLElement {
   rowByPath.set(entry.path, row);
 
   if (multiSel.has(entry.path)) row.classList.add("multi-sel");
-  if (!entry.is_dir) row.appendChild(fileIcon(entry.name));
+  row.appendChild(
+    entry.is_dir
+      ? iconEl(expanded.has(entry.path) ? "chevron-down" : "chevron-right", "tree-icon tree-caret")
+      : iconEl(fileIconKind(entry.name), "tree-icon"),
+  );
 
   const label = document.createElement("span");
   label.className = "tree-label";
-  label.textContent = entry.is_dir
-    ? (expanded.has(entry.path) ? "▾ " : "▸ ") + entry.name
-    : isNote(entry.name)
-      ? stem(entry.name)
-      : entry.name;
+  label.textContent = entry.is_dir ? entry.name : displayName(entry.name);
   row.appendChild(label);
   if (!entry.is_dir && /conflicted copy/i.test(entry.name)) {
     row.classList.add("conflicted");
@@ -479,7 +572,7 @@ treeEl.addEventListener("mousedown", (e) => {
   beginTreeDrag(entry, e); // arms a possible drag; activation below still runs
   if (entry.is_dir) {
     expanded.has(entry.path) ? expanded.delete(entry.path) : expanded.add(entry.path);
-    localStorage.setItem("pt.expanded", JSON.stringify([...expanded]));
+    localStorage.setItem("text.expanded", JSON.stringify([...expanded]));
     renderTree();
   } else {
     void openFile(entry.path);
@@ -510,7 +603,7 @@ treeEl.addEventListener("contextmenu", (e) => {
 // returns focus to the editor), Escape bails out. No mouse required.
 
 const persistExpanded = () =>
-  localStorage.setItem("pt.expanded", JSON.stringify([...expanded]));
+  localStorage.setItem("text.expanded", JSON.stringify([...expanded]));
 
 /** Row paths in display order (rowByPath fills in render order). */
 const visibleTreePaths = () => [...rowByPath.keys()];
@@ -666,7 +759,7 @@ function beginTreeDrag(entry: api.Entry, e: MouseEvent) {
       // the arming mousedown already toggled a dir — put it back
       if (entry.is_dir && expanded.has(entry.path) !== wasExpanded) {
         wasExpanded ? expanded.add(entry.path) : expanded.delete(entry.path);
-        localStorage.setItem("pt.expanded", JSON.stringify([...expanded]));
+        localStorage.setItem("text.expanded", JSON.stringify([...expanded]));
         renderTree();
       }
       ghost = document.createElement("div");
@@ -707,7 +800,7 @@ async function movePathCore(entry: api.Entry, destDir: string): Promise<string |
     remapTabs(entry.path, to);
     if (expanded.delete(entry.path)) {
       expanded.add(to);
-      localStorage.setItem("pt.expanded", JSON.stringify([...expanded]));
+      localStorage.setItem("text.expanded", JSON.stringify([...expanded]));
     }
     return null;
   } catch (err) {
@@ -836,12 +929,19 @@ function showContextMenu(e: MouseEvent, entry: api.Entry | undefined) {
     }
     if (canReveal) {
       rest.push(["reveal in file manager", () => void revealItemInDir(entry.path)]);
+      const dir = entry.is_dir ? entry.path : parentOf(entry.path);
+      rest.push(["open in terminal", () => void openTerminalApp(dir)]);
+      rest.push(["terminal panel here", () => void newShell(dir)]);
     }
     rest.push(["delete", () => void deleteEntry(entry)]);
   } else if (root) {
     top.push(["new note", () => void newNote()]);
     top.push(["new folder", () => void newFolder()]);
     if (copiedEntry) rest.push([`paste "${copiedEntry.name}"`, () => void pasteInto(root!)]);
+    if (platform.isTauri) {
+      rest.push(["open in terminal", () => void openTerminalApp(root!)]);
+      rest.push(["terminal panel here", () => void newShell(root!)]);
+    }
   }
   // mod-contributed items (see TextAPI.addContextMenuItem) join the sorted rest
   const scope: ContextScope | null = entry
@@ -932,28 +1032,36 @@ function buildTextApi(): TextAPI {
         sortTree(t, r, false, orders);
         return t;
       },
-      readText: (path) => api.readFile(path).then((f) => f.content),
+      readText: async (path) => {
+        if (path === currentPath && dirty) await save();
+        if (path === pane2Path && pane2Dirty) await savePane2();
+        return (await api.readFile(path)).content;
+      },
       readBase64: (path) => api.readBase64(path),
       // mod writes under the root refresh the sidebar themselves — the web
       // build has no fs watcher to do it (and on desktop the extra refresh
       // is a fingerprint no-op)
       writeText: async (path, content) => {
         await api.writeTextFile(path, content);
-        if (root && path.startsWith(root + "/")) void refreshTree();
+        if (isInRoot(path)) void refreshTree();
       },
       copyFile: (src, dest) => api.copyFile(src, dest),
       createDir: (path) => api.createDir(path),
       createFile: async (path) => {
         await api.createFile(path);
-        if (root && path.startsWith(root + "/")) void refreshTree();
+        if (isInRoot(path)) void refreshTree();
       },
       pickDirectory: (opts) => pickFolder(opts?.title ?? "Choose folder"),
       writeBinary: async (path, bytes) => {
         await api.overwriteBase64(path, bytesToBase64(bytes));
-        if (root && path.startsWith(root + "/")) void refreshTree();
+        if (isInRoot(path)) void refreshTree();
       },
     },
-    render: { markdownToHtml: (text) => api.renderPreview(text) },
+    render: {
+      markdownToHtml: (text) => api.renderPreview(text),
+      resolveImage: (target, fromNote) => imageResolver(() => fromNote)(target),
+      paper: () => paperSize(config.paper),
+    },
     notes: { collect: () => collectNotesCached() },
     openNote: (path, line) => openNote(path, line),
     http: (...args: Parameters<typeof fetch>) => fetch(...args),
@@ -963,6 +1071,24 @@ function buildTextApi(): TextAPI {
     },
     platform: { desktop: platform.isTauri },
     ui: {
+      savePdf: async (html, name, opts) => {
+        if (!writesPdfDirectly) {
+          await printDocument(html);
+          return "choose “Save as PDF” in the print dialog";
+        }
+        const near = opts?.near;
+        const dir = near && !isDraft(near) ? parentOf(near) : (root ?? "");
+        const dest = await pickSavePath("Export PDF", dir, name.replace(/[\\/:*?"<>|]/g, "-"));
+        if (!dest) return null;
+        await writePdf(html, dest, opts?.paper ?? paperSize(config.paper));
+        await refreshTree();
+        showIssue(`saved ${baseName(dest)}`, [
+          { label: "open", run: () => (hideIssue(), void newTab(dest)) },
+          { label: "show in folder", run: () => (hideIssue(), void revealItemInDir(dest)) },
+          { label: "ok", run: hideIssue },
+        ]);
+        return `saved ${dest}`;
+      },
       download: (name, bytes, mime) => {
         const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: mime }));
         const a = document.createElement("a");
@@ -1076,7 +1202,8 @@ function recordNav(opening: string) {
 /** Pop the nearest still-existing path; deleted/moved files are skipped. */
 function popExisting(stack: string[]): string | undefined {
   let path: string | undefined;
-  while ((path = stack.pop()) && !allFiles.some((f) => f.path === path)) {}
+  // the tree can only vouch for files under the root
+  while ((path = stack.pop()) && isInRoot(path) && !allFiles.some((f) => f.path === path)) {}
   return path;
 }
 
@@ -1094,10 +1221,12 @@ const goForward = () => navigate(tab().fwd, tab().back);
 
 // ---------------------------------------------------------------- tabs
 
-const tabName = (path: string) => {
-  const name = path.split("/").pop() ?? path;
-  return isNote(name) ? stem(name) : name;
-};
+/** A file name as the UI shows it: whole, or without a note's extension when
+ * the user would rather go by the icons (settings → show extensions). */
+const displayName = (name: string) =>
+  config.show_extensions || !isNote(name) ? name : stem(name);
+
+const tabName = (path: string) => displayName(baseName(path));
 
 function renderTabs() {
   $("#tabs").replaceChildren(
@@ -1115,7 +1244,8 @@ function renderTabs() {
       label.textContent = t.path ? tabName(t.path) : "new tab";
       const close = document.createElement("button");
       close.className = "tab-close";
-      close.textContent = "×";
+      close.append(iconEl("close"));
+      close.setAttribute("aria-label", "Close tab");
       close.title = "Close tab (Ctrl+W)";
       close.addEventListener("mousedown", (e) => e.stopPropagation());
       close.addEventListener("click", () => void closeTab(i));
@@ -1140,9 +1270,9 @@ function renderTabs() {
 }
 
 function persistTabs() {
-  if (!isMain) return;
-  localStorage.setItem("pt.tabs", JSON.stringify(tabs.map((t) => t.path)));
-  localStorage.setItem("pt.activeTab", String(active));
+  if (!keepsSession()) return;
+  localStorage.setItem("text.tabs", JSON.stringify(tabs.map((t) => t.path)));
+  localStorage.setItem("text.activeTab", String(active));
 }
 
 /** Keep the active tab's record in step with what's actually open. */
@@ -1202,7 +1332,7 @@ async function restorePane2Snap(s: Pane2Snap) {
   const name = s.path.split("/").pop() ?? s.path;
   if (!s.dirty && onDisk !== s.mtime) {
     // disk moved on under us and we hold no unsaved edits — take disk
-    const file = await api.readFile(s.path);
+    const file = await readDoc(s.path);
     pane2Mtime = file.mtime;
     pane2Dirty = false;
     ensureEditor2().openDoc(file.content, name);
@@ -1292,6 +1422,8 @@ async function closeTab(i: number) {
   if (!tabs[i]) return;
   // a failed/conflicted save keeps the tab open — closing would lose edits
   if (i === active && dirty && !(await save()) && dirty) return;
+  const path = tabs[i].path;
+  if (path && isDraft(path)) void api.discardEmptyDraft(path).catch(() => {});
   tabs.splice(i, 1);
   if (!tabs.length) {
     // last tab: every window keeps an empty tab — closing the window is the
@@ -1326,12 +1458,12 @@ async function closeOtherTabs(i: number) {
 /** Move a tab into its own window (drag-out or the tab's context menu). */
 async function detachTab(i: number) {
   const t = tabs[i];
-  if (!t || !root) return;
+  if (!t) return;
   if (i === active && dirty && !(await save()) && dirty) return;
   // moving the only tab out of a spawned window would leave it empty
   const emptiesSpawned = !isMain && tabs.length === 1;
   try {
-    await api.openWindow(root, t.path);
+    await api.openWindow(t.path && !isInRoot(t.path) ? null : root, t.path);
   } catch (err) {
     return showIssue(`new window failed: ${err}`, [{ label: "ok", run: hideIssue }]);
   }
@@ -1340,7 +1472,6 @@ async function detachTab(i: number) {
 }
 
 function newWindow() {
-  if (!root) return;
   api.openWindow(root, null).catch((err) => {
     showIssue(`new window failed: ${err}`, [{ label: "ok", run: hideIssue }]);
   });
@@ -1348,6 +1479,9 @@ function newWindow() {
 
 /** Rewrite tab and split-pane paths after `from` moved to `to`. */
 function remapTabs(from: string, to: string) {
+  for (const [path, fmt] of [...fileFormats]) {
+    if (path === from || path.startsWith(from + "/")) fileFormats.set(to + path.slice(from.length), fmt);
+  }
   const remap = (p: string | null) =>
     p && (p === from || p.startsWith(from + "/")) ? to + p.slice(from.length) : p;
   for (const t of tabs) {
@@ -1568,7 +1702,8 @@ function renderPane2Tabs() {
       label.textContent = t.path ? tabName(t.path) : "new tab";
       const close = document.createElement("button");
       close.className = "tab-close";
-      close.textContent = "×";
+      close.append(iconEl("close"));
+      close.setAttribute("aria-label", "Close tab");
       close.title = "Close tab (Ctrl+W)";
       close.addEventListener("mousedown", (e) => e.stopPropagation());
       close.addEventListener("click", () => void closePane2Tab(i));
@@ -1600,9 +1735,9 @@ function renderPane2Tabs() {
 
 /** Main window only: remember the split (mode + its tabs) across launches. */
 function persistPane2() {
-  if (!isMain) return;
+  if (!keepsSession()) return;
   localStorage.setItem(
-    "pt.split",
+    "text.split",
     JSON.stringify({ mode: split, paths: pane2Tabs.map((t) => t.path), active: pane2Active }),
   );
 }
@@ -1726,7 +1861,7 @@ async function movePane2TabToMain(i: number) {
 /** Read `path` from disk into pane 2's editor (the active pane-2 tab). */
 async function loadPane2(path: string): Promise<boolean> {
   try {
-    const file = await api.readFile(path);
+    const file = await readDoc(path);
     pane2Path = path;
     pane2Mtime = file.mtime;
     pane2Dirty = false;
@@ -1776,7 +1911,7 @@ async function restoreSplit() {
   if (!isMain || isPhone()) return;
   let saved: { mode?: string; paths?: (string | null)[]; active?: number } = {};
   try {
-    saved = JSON.parse(localStorage.getItem("pt.split") ?? "{}");
+    saved = JSON.parse(localStorage.getItem("text.split") ?? "{}");
   } catch {
     return;
   }
@@ -1802,7 +1937,7 @@ async function copyFileTo(path: string) {
   if (!dest) return;
   try {
     await api.copyPath(path, dest);
-    if (root && (dest === root || dest.startsWith(root + "/"))) await refreshTree();
+    if (dest === root || isInRoot(dest)) await refreshTree();
   } catch (err) {
     showIssue(`copy failed: ${err}`, [{ label: "ok", run: hideIssue }]);
   }
@@ -1887,7 +2022,7 @@ async function bulkCopyTo(paths: string[]) {
       errors.push(`${path.split("/").pop()}: ${err}`);
     }
   }
-  if (root && (dest === root || dest.startsWith(root + "/"))) await refreshTree();
+  if (dest === root || isInRoot(dest)) await refreshTree();
   if (errors.length) {
     showIssue(`${errors.length} item(s) failed to copy — ${errors.join("; ")}`, [
       { label: "ok", run: hideIssue },
@@ -1937,6 +2072,7 @@ async function savePane2(): Promise<boolean> {
       return false;
     }
     pane2Mtime = result.mtime;
+    noteConversion(pane2Path, result.converted_from);
     if (pane2Dirty) {
       pane2Dirty = false;
       renderPane2Tabs(); // clear the unsaved dot
@@ -1953,7 +2089,7 @@ async function savePane2(): Promise<boolean> {
 
 async function reloadPane2() {
   if (!pane2Path || !editor2) return;
-  const file = await api.readFile(pane2Path);
+  const file = await readDoc(pane2Path);
   pane2Mtime = file.mtime;
   pane2Dirty = false;
   editor2.replaceContent(file.content);
@@ -2011,14 +2147,14 @@ async function pane2FsChanged() {
 /** Only the main window owns the cross-launch "last file" fallback. */
 function rememberFile(path: string) {
   if (!isMain) return;
-  localStorage.setItem("pt.lastFile", path);
-  localStorage.setItem("pt.recentFiles", JSON.stringify(pushRecent(path)));
+  if (keepsSession()) localStorage.setItem("text.lastFile", path);
+  localStorage.setItem("text.recentFiles", JSON.stringify(pushRecent(path)));
 }
 
 /** Most-recent-first list of recently opened files (for the quick switcher). */
 function recentFiles(): string[] {
   try {
-    return JSON.parse(localStorage.getItem("pt.recentFiles") ?? "[]");
+    return JSON.parse(localStorage.getItem("text.recentFiles") ?? "[]");
   } catch {
     return [];
   }
@@ -2059,7 +2195,7 @@ async function openFile(path: string) {
   if (currentPath && dirty) await save();
   hideIssue();
   try {
-    const file = await api.readFile(path);
+    const file = await readDoc(path);
     recordNav(path);
     currentPath = path;
     currentMtime = file.mtime;
@@ -2518,6 +2654,7 @@ async function save(): Promise<boolean> {
     }
     currentMtime = result.mtime;
     dirty = false;
+    noteConversion(currentPath, result.converted_from);
     if (currentPath === configFilePath) await applyConfigFromDisk();
     updateStatus();
     return true;
@@ -2573,7 +2710,7 @@ async function onFsChanged(paths: string[]) {
   }
   if (currentMtime !== null && onDisk === currentMtime) return;
   if (!dirty) {
-    const file = await api.readFile(currentPath);
+    const file = await readDoc(currentPath);
     currentMtime = file.mtime;
     editor.replaceContent(file.content);
     updateStatus();
@@ -2603,7 +2740,7 @@ const WELCOME_KEYS: [string, string][] = [
   ["search", "search everywhere"],
   ["open_file", "open a file"],
   ["new_tab", "new tab"],
-  ["zen", "zen mode"],
+  ["writing_mode", "writing mode"],
   ["config", "settings"],
   ["shortcuts", "all shortcuts"],
 ];
@@ -2634,9 +2771,9 @@ async function renderWelcome() {
   const box = document.createElement("div");
   box.className = "welcome-box";
   const h1 = document.createElement("h1");
-  h1.textContent = "pt";
+  h1.textContent = "text";
   const tag = document.createElement("p");
-  tag.textContent = root ? baseName(root) : "a plain editor for a folder of plain files";
+  tag.textContent = root ? baseName(root) : "plain text, one file or a whole folder";
   box.append(h1, tag);
 
   // primary actions
@@ -2650,35 +2787,36 @@ async function renderWelcome() {
   };
   if (root) {
     btn("new note", () => void newNote());
+    btn("quick note", () => void newDraft());
     btn("open file", () => void openLooseFile());
     btn("switch folder", () => void switchFolder());
   } else {
-    btn("open folder", () => void chooseFolder());
+    btn("start writing", () => void newDraft());
     btn("open file", () => void openLooseFile());
+    btn("open folder", () => void chooseFolder());
   }
   box.appendChild(actions);
 
-  // recent files (only meaningful with a folder open)
-  if (root) {
-    const recents = recentFiles()
-      .filter((p) => p !== currentPath && allFiles.some((f) => f.path === p))
-      .slice(0, 6);
-    if (recents.length) {
-      const head = document.createElement("p");
-      head.className = "welcome-sub";
-      head.textContent = "recent";
-      const list = document.createElement("div");
-      list.className = "welcome-recent";
-      for (const p of recents) {
-        const a = document.createElement("button");
-        a.className = "welcome-file";
-        a.textContent = tabName(p);
-        a.title = rel(p);
-        a.addEventListener("click", () => void openFile(p));
-        list.appendChild(a);
-      }
-      box.append(head, list);
+  // recent files: the open folder's and any drafts, or with no folder open,
+  // wherever they are
+  const recents = recentFiles()
+    .filter((p) => p !== currentPath && (!root || isDraft(p) || allFiles.some((f) => f.path === p)))
+    .slice(0, 6);
+  if (recents.length) {
+    const head = document.createElement("p");
+    head.className = "welcome-sub";
+    head.textContent = "recent";
+    const list = document.createElement("div");
+    list.className = "welcome-recent";
+    for (const p of recents) {
+      const a = document.createElement("button");
+      a.className = "welcome-file";
+      a.append(iconEl(fileIconKind(baseName(p))), tabName(p));
+      a.title = rel(p);
+      a.addEventListener("click", () => void openFile(p));
+      list.appendChild(a);
     }
+    box.append(head, list);
   }
 
   // shortcut cheatsheet — combos reflect any rebindings
@@ -2726,8 +2864,64 @@ function closeCurrent() {
 
 // ---------------------------------------------------------------- create/rename/delete
 
+/** Files "quick note" made that haven't been given a place yet. On the web
+ * they are ordinary files in the folder's drafts/, already where they belong. */
+const isDraft = (path: string) =>
+  platform.isTauri ? parentOf(path) === draftsDir : /\/drafts\/draft [\d-]+[^/]*\.md$/.test(path);
+let draftsDir = "";
+
+/** Start writing at once: no name, no folder, no dialog. The draft is a real
+ * file from the first keystroke; "save as" gives it a name and a home. */
+async function newDraft() {
+  try {
+    const path = await api.newDraft(`draft ${timestamp().slice(0, 15)}.md`, root);
+    if (!platform.isTauri) await refreshTree();
+    if (currentPath || inPane2()) {
+      if (inPane2()) setFocusedPane(1);
+      await newTab(path);
+    } else await openFile(path);
+  } catch (err) {
+    showIssue(`could not start a draft: ${err}`, [{ label: "ok", run: hideIssue }]);
+  }
+}
+
+/** Put the open file somewhere else: a draft moves there, anything else is
+ * copied, and the tab follows either way. */
+async function saveAs() {
+  if (inPane2()) setFocusedPane(1);
+  if (!currentPath) return;
+  if (dirty && !(await save())) return;
+  const from = currentPath;
+  // offer the first line of a draft as its name
+  const first = editor.text.split("\n").find((l) => l.trim()) ?? "";
+  const title = first.replace(/^[#>\s*-]+/, "").replace(/[\\/:*?"<>|#[\]]/g, "").trim().slice(0, 60);
+  const suggested = isDraft(from) && title ? `${title}.md` : baseName(from);
+  const to = await pickSavePath("Save as", root ?? parentOf(from), suggested);
+  if (!to || to === from) return;
+  try {
+    if (isDraft(from)) {
+      await api.moveFile(from, to);
+      currentPath = to;
+      remapTabs(from, to);
+    } else {
+      await api.copyFile(from, to);
+      currentPath = to;
+      tab().path = to;
+    }
+    await readDoc(to); // what it is stored as, under its new name
+    currentMtime = await api.statMtime(to);
+    rememberFile(to);
+    await refreshTree();
+    renderTabs();
+    setCurrentRow(to);
+    updateStatus();
+  } catch (err) {
+    showIssue(`save as failed: ${err}`, [{ label: "ok", run: hideIssue }]);
+  }
+}
+
 async function newNote(dir?: string) {
-  if (!root) return;
+  if (!root) return newDraft(); // nowhere to ask about yet
   const name = await promptText("new note name", "");
   if (!name) return;
   const file = name.includes(".") ? name : `${name}.md`;
@@ -2867,20 +3061,20 @@ function refreshTagIndex() {
  * `initial` seeds the input — Ctrl+Shift+P is just this opened at `">"`.
  */
 async function quickSwitch(initial = "") {
-  if (!root) return;
   const byPath = new Map(allFiles.map((f) => [f.path, f] as const));
   // empty query shows recent files; typing matches the whole folder
   const recents = recentFiles()
-    .filter((p) => p !== currentPath && byPath.has(p))
-    .map((p) => ({ label: byPath.get(p)!.rel, value: p }));
+    .filter((p) => p !== currentPath && (byPath.has(p) || !root || isDraft(p)))
+    .map((p) => ({ label: byPath.get(p)?.rel ?? baseName(p), value: p }));
   refreshTagIndex();
   const chosen = await pick(
-    allFiles.map((f) => ({ label: f.rel, value: f.path })),
+    root ? allFiles.map((f) => ({ label: f.rel, value: f.path })) : recents,
     {
       placeholder: "open note…",
       emptyItems: recents,
-      freeTextHint: "new note",
-      onFreeText: (text) => void createAndOpen(text),
+      ...(root
+        ? { freeTextHint: "new note", onFreeText: (text: string) => void createAndOpen(text) }
+        : {}),
       initialQuery: initial,
       modes: [
         {
@@ -3040,7 +3234,6 @@ const imageResolver = (getBase: () => string | null) => async (
   target: string,
 ): Promise<string | null> => {
   if (/^(https?:|data:)/i.test(target)) return target;
-  if (!root) return null;
   let t = target;
   try {
     t = decodeURIComponent(target);
@@ -3049,7 +3242,8 @@ const imageResolver = (getBase: () => string | null) => async (
   }
   const baseFile = getBase();
   const dir = baseFile ? parentOf(baseFile) : root;
-  const candidates = t.startsWith("/") ? [t] : [`${dir}/${t}`, `${root}/${t}`];
+  if (dir === null) return null;
+  const candidates = t.startsWith("/") ? [t] : [`${dir}/${t}`, ...(root ? [`${root}/${t}`] : [])];
   for (const c of candidates) {
     const path = normalizePath(c);
     if (allFiles.some((f) => f.path === path)) return loadImage(path).catch(() => null);
@@ -3068,9 +3262,19 @@ const imageResolver = (getBase: () => string | null) => async (
 // ---------------------------------------------------------------- image import
 
 /** Where dropped/pasted images land (config.image_dir, relative to root). */
-function imageDestDir(): string {
+function imageDestDir(): string | null {
+  const open = inPane2() && pane2Path ? pane2Path : currentPath;
+  if (open && platform.isTauri && isDraft(open)) {
+    showIssue("save this draft somewhere first, so its images have a place to go", [
+      { label: "save as…", run: () => void saveAs() },
+      { label: "cancel", run: hideIssue },
+    ]);
+    return null;
+  }
+  // a file opened by itself keeps its images beside it
+  if (!root || (open && !isInRoot(open))) return open && parentOf(open);
   const sub = config.image_dir.replace(/^\/+|\/+$/g, "");
-  return sub ? `${root}/${sub}` : root!;
+  return sub ? `${root}/${sub}` : root;
 }
 
 const blobToBase64 = (blob: Blob) =>
@@ -3090,11 +3294,12 @@ function timestamp(): string {
 /** Save a pasted clipboard image into the notes folder; returns the file
  * name to embed, or null. */
 async function importImageBlob(blob: File): Promise<string | null> {
-  if (!root) return null;
+  const dest = imageDestDir();
+  if (!dest) return null;
   try {
     const ext = (blob.type.split("/")[1] ?? "png").replace("jpeg", "jpg").replace(/\+.*$/, "");
     const b64 = await blobToBase64(blob);
-    const path = await api.writeBase64(imageDestDir(), `pasted-${timestamp()}.${ext}`, b64);
+    const path = await api.writeBase64(dest, `pasted-${timestamp()}.${ext}`, b64);
     await refreshTree();
     return path.split("/").pop()!;
   } catch (err) {
@@ -3106,11 +3311,11 @@ async function importImageBlob(blob: File): Promise<string | null> {
 /** Desktop paste fallback: WebKitGTK hands the editor an empty paste event
  * for clipboard images, so read the image from the native clipboard. */
 async function importNativeImage(): Promise<string | null> {
-  if (!root) return null;
   try {
     const b64 = await api.readClipboardImage();
-    if (!b64) return null;
-    const path = await api.writeBase64(imageDestDir(), `pasted-${timestamp()}.png`, b64);
+    const dest = b64 && imageDestDir();
+    if (!dest) return null;
+    const path = await api.writeBase64(dest, `pasted-${timestamp()}.png`, b64);
     await refreshTree();
     return path.split("/").pop()!;
   } catch (err) {
@@ -3124,7 +3329,15 @@ async function importNativeImage(): Promise<string | null> {
  * embed inline; any other file (pdf, zip, …) becomes an `![[name]]` attachment
  * link (see render.rs / preview_embed_html). */
 async function handleFileDrop(paths: string[], position: { x: number; y: number }) {
-  if (!root) return;
+  const media = (p: string) => isViewableImage(p) || isAudioFile(p) || isPdfFile(p) || isVideoFile(p);
+  if (!root) {
+    // no folder to import into: a dropped document opens, an image embeds
+    for (const p of paths.filter((p) => !media(p) || !currentPath)) {
+      await (currentPath ? newTab(p) : openFile(p));
+    }
+    paths = paths.filter((p) => media(p) && p !== currentPath);
+    if (!paths.length) return;
+  }
   const scale = window.devicePixelRatio || 1;
   const x = position.x / scale;
   const y = position.y / scale;
@@ -3132,7 +3345,9 @@ async function handleFileDrop(paths: string[], position: { x: number; y: number 
   for (const src of paths) {
     try {
       // already inside the notes folder — embed it without copying
-      const path = src.startsWith(root + "/") ? src : await api.importFile(src, imageDestDir());
+      const dest = isInRoot(src) ? null : imageDestDir();
+      if (!dest && !isInRoot(src)) return;
+      const path = dest ? await api.importFile(src, dest) : src;
       await refreshTree();
       if (overEditor && currentPath && isNote(currentPath) && !viewingImage && !tableShown()) {
         editor.insertAt(`![[${path.split("/").pop()!}]]\n`, { x, y });
@@ -3392,34 +3607,64 @@ async function pickEditorFont() {
   await api.saveConfig(config);
 }
 
-// ---------------------------------------------------------------- zen mode
+// ---------------------------------------------------------------- writing mode
 
-// fullscreen, chrome hidden, a centered column with a slightly larger font,
-// and typewriter scrolling (cursor line stays mid-screen)
-let zen = false;
+// fullscreen with everything but the words put away: a centered column in a
+// slightly larger font, and typewriter scrolling
+let writing = false;
 
-/** Push the live zen state + zen-related config onto the DOM and editors.
- * Called both when toggling zen and when its settings change while zen is on. */
-function applyZen() {
+/** Push the live writing-mode state and its settings onto the DOM and editors.
+ * Called when toggling it and when its settings change while it is on. */
+function applyWriting() {
   const anchor: "top" | "center" = config.typewriter_anchor === "center" ? "center" : "top";
-  const tw = zen && config.zen_typewriter;
-  document.body.classList.toggle("zen", zen);
-  document.body.classList.toggle("zen-tw", tw);
-  document.body.classList.toggle("zen-tw-top", tw && anchor === "top");
-  document.body.classList.toggle("zen-sidebar", zen && config.zen_sidebar);
+  const tw = writing && config.writing_typewriter;
+  document.body.classList.toggle("writing", writing);
+  document.body.classList.toggle("writing-tw", tw);
+  document.body.classList.toggle("writing-tw-top", tw && anchor === "top");
+  document.body.classList.toggle("writing-sidebar", writing && config.writing_sidebar);
   editor.setTypewriter(tw, anchor);
   editor2?.setTypewriter(tw, anchor);
 }
 
-async function toggleZen() {
-  zen = !zen;
-  applyZen();
+async function toggleWriting() {
+  writing = !writing;
+  // nothing to write in yet: start something
+  if (writing && !currentPath && !inPane2()) await newDraft();
+  if (writing && previewOn()) setPreview(false);
+  applyWriting();
+  updateStatus();
+  activeEditor().focus();
   try {
-    await setFullscreen(zen);
+    await setFullscreen(writing);
   } catch {
-    // fullscreen unavailable — zen still applies in-window
+    // fullscreen unavailable: writing mode still applies in the window
   }
-  editor.focus();
+}
+
+// ---------------------------------------------------------------- terminal
+
+/** Where a terminal should start: beside the open file when it isn't part of
+ * the folder, else the folder itself. */
+function terminalDir(): string | null {
+  const open = inPane2() && pane2Path ? pane2Path : currentPath;
+  if (open && !isInRoot(open) && !isDraft(open)) return parentOf(open);
+  return root;
+}
+
+/** Open the user's own terminal app (settings → files → terminal). */
+async function openTerminalApp(dir: string | null = terminalDir()) {
+  if (!platform.isTauri) return;
+  try {
+    await api.openTerminal(dir ?? "", config.terminal);
+  } catch (err) {
+    showIssue(String(err), [{ label: "ok", run: hideIssue }]);
+  }
+}
+
+function toggleTerminal() {
+  if (!platform.isTauri) return;
+  if (terminalOpen()) hideTerminal();
+  else void showTerminal(terminalDir());
 }
 
 // ------------------------------------------------- block renderers (mod-driven)
@@ -3492,7 +3737,6 @@ function renderPreviewBlocks(root: HTMLElement): () => void {
 
 /** Open a relative link target ("dir/note.md") clicked in the preview. */
 function openRelTarget(target: string) {
-  if (!root) return;
   let t = target;
   try {
     t = decodeURIComponent(target);
@@ -3500,6 +3744,10 @@ function openRelTarget(target: string) {
     // not URI-encoded — use as-is
   }
   const dir = currentPath ? parentOf(currentPath) : root;
+  // a file opened by itself: follow the link on disk
+  if (!root || (currentPath && !isInRoot(currentPath))) {
+    return void newTab(normalizePath(t.startsWith("/") ? t : `${dir}/${t}`));
+  }
   const candidates = t.startsWith("/") ? [t] : [`${dir}/${t}`, `${root}/${t}`];
   for (const c of candidates) {
     const p = normalizePath(c);
@@ -3574,11 +3822,24 @@ async function applyConfigFromDisk() {
   applyEditorView();
   applyPreviewMode();
   applyToolbar();
+  applyChrome();
   $("#sidebar").style.width = `${config.sidebar_width}px`;
   applySidebarSide();
   themes = await api.listThemes();
   const theme = themes.find((t) => t.id === config.theme) ?? themes[0];
   if (theme) applyTheme(theme);
+  refreshTerminal();
+}
+
+/** Button size, labels, icon pack, and file names throughout the chrome. */
+function applyChrome() {
+  setButtonScale(config.button_scale);
+  document.body.classList.toggle("btn-labels", config.toolbar_labels);
+  void setIconPack(config.icon_pack);
+  renderTree();
+  renderTabs();
+  if (split !== "off") renderPane2Tabs();
+  updateStatus();
 }
 
 async function openConfig() {
@@ -3625,7 +3886,7 @@ function applyPreviewMode() {
  * Falls back to the built-in order and drops anything unrecognized, so a
  * stale/missing config.toolbar_order (older configs, or a future icon this
  * build doesn't know) never breaks the top bar. */
-const TOOLBAR_ICON_IDS = ["capture", "calendar", "corkboard", "scratchpad"] as const;
+const TOOLBAR_ICON_IDS = ["capture", "calendar", "corkboard", "scratchpad", "terminal"] as const;
 function toolbarOrder(): string[] {
   const known = new Set<string>(TOOLBAR_ICON_IDS);
   const order = (config.toolbar_order ?? []).filter((id) => known.has(id));
@@ -3634,7 +3895,7 @@ function toolbarOrder(): string[] {
 }
 
 /** Show/hide the optional top-bar icons per config, in the configured order;
- * back/forward/settings are never optional. The edit/preview icon has its
+ * back/forward/writing mode/settings are never optional. The edit/preview icon has its
  * own visibility logic in updateStatus (it also depends on whether the
  * current file is previewable), so just refresh that here. */
 function applyToolbar() {
@@ -3642,8 +3903,9 @@ function applyToolbar() {
   $("#tb-calendar").hidden = !config.toolbar_calendar;
   $("#tb-corkboard").hidden = !config.toolbar_corkboard;
   $("#tb-scratchpad").hidden = !config.toolbar_scratchpad;
-  const settingsBtn = $("#tb-settings");
-  for (const id of toolbarOrder()) settingsBtn.before($(`#tb-${id}`));
+  $("#tb-terminal").hidden = !config.toolbar_terminal || !platform.isTauri;
+  const writingBtn = $("#tb-writing"); // always last before settings
+  for (const id of toolbarOrder()) writingBtn.before($(`#tb-${id}`));
   updateStatus();
 }
 
@@ -3670,7 +3932,9 @@ function openSettingsPanel() {
     applySidebarSide,
     applyPreviewMode,
     applyToolbar,
-    applyZen,
+    applyWriting,
+    desktop: platform.isTauri,
+    applyChrome,
     openDemo: () => void openDemoNote(),
     appVersion: APP_VERSION,
     helpItems: modHelpItems,
@@ -3703,6 +3967,7 @@ function openSettingsPanel() {
 async function openRoot(path: string) {
   const switching = root !== null && root !== path;
   root = path;
+  document.body.classList.remove("no-folder");
   $("#folder-name").textContent = baseName(path);
   if (switching) {
     tabs = [blankTab()];
@@ -3742,9 +4007,10 @@ async function openFirstFile() {
  * walk: tabs open optimistically (activateTab empties one whose file is gone)
  * and init prunes the rest against the tree once it arrives. */
 async function restoreSession() {
+  sessionRead = true; // everything below reads before anything here writes
   let saved: (string | null)[] = [];
   try {
-    saved = JSON.parse(localStorage.getItem("pt.tabs") ?? "[]");
+    saved = JSON.parse(localStorage.getItem("text.tabs") ?? "[]");
   } catch {
     // unreadable — start fresh
   }
@@ -3752,13 +4018,13 @@ async function restoreSession() {
   // system player at startup (videos no longer open in-app)
   let paths = saved.filter((p): p is string => !!p && !isVideoFile(p));
   if (!paths.length) {
-    const last = localStorage.getItem("pt.lastFile");
+    const last = localStorage.getItem("text.lastFile");
     paths = last && !isVideoFile(last) ? [last] : [];
   }
   if (!paths.length) return;
   tabs = paths.map((p) => blankTab(p));
   active = Math.min(
-    Math.max(Number(localStorage.getItem("pt.activeTab")) || 0, 0),
+    Math.max(Number(localStorage.getItem("text.activeTab")) || 0, 0),
     tabs.length - 1,
   );
   await activateTab();
@@ -3799,7 +4065,11 @@ async function openLooseFile() {
 }
 
 /** Is `path` outside the currently open folder (a visitor)? */
-const isExternalPath = (path: string) => !!root && !path.startsWith(root + "/");
+const isExternalPath = (path: string) => !!root && !isInRoot(path);
+const isInRoot = (path: string) => {
+  const dir = root?.replace(/[\\/]+$/, "");
+  return dir !== undefined && path.startsWith(dir) && /[\\/]/.test(path.charAt(dir.length));
+};
 
 /** Quick switcher over recently opened folders (personal / work / projects).
  * Pinned folders sort to the top and persist even after they age out of the
@@ -3852,11 +4122,13 @@ const ACTIONS: { id: string; combo: string; what: string; run: () => void }[] = 
   { id: "command_palette", combo: "ctrl+shift+p", what: "command palette (all commands)", run: () => void quickSwitch(">") },
   { id: "outline", combo: "alt+g", what: "outline — jump to a heading", run: () => void quickSwitch("#") },
   { id: "new_note", combo: "ctrl+n", what: "new note", run: () => void newNote() },
+  { id: "new_draft", combo: "alt+n", what: "quick note — start writing, name it later", run: () => void newDraft() },
+  { id: "save_as", combo: "shift+alt+s", what: "save as… (gives a draft its name and place)", run: () => void saveAs() },
   { id: "quick_capture", combo: "ctrl+shift+j", what: "quick capture into today's daily note", run: () => void quickCapture() },
   { id: "scratchpad", combo: "alt+s", what: "scratchpad (quick text, file it properly later)", run: openScratchpad },
   { id: "new_folder", combo: "ctrl+shift+n", what: "new folder", run: () => void newFolder() },
   { id: "open_folder", combo: "ctrl+o", what: "open / switch folder…", run: () => void switchFolder() },
-  { id: "open_file", combo: "alt+o", what: "open a file (keeps the folder)", run: () => void openLooseFile() },
+  { id: "open_file", combo: "alt+o", what: "open a single file", run: () => void openLooseFile() },
   { id: "switch_folder", combo: "ctrl+shift+o", what: "switch between recent folders", run: () => void switchFolder() },
   { id: "search", combo: "ctrl+shift+f", what: "search everywhere", run: () => showPane("search") },
   { id: "backlinks", combo: "ctrl+shift+b", what: "backlinks", run: () => showPane("links") },
@@ -3880,7 +4152,17 @@ const ACTIONS: { id: string; combo: string; what: string; run: () => void }[] = 
   { id: "nav_forward", combo: "ctrl+]", what: "forward through opened files", run: () => goForward() },
   { id: "focus_tree", combo: "ctrl+e", what: "focus file tree (arrows move, enter opens, esc returns)", run: focusTree },
   { id: "move_file", combo: "ctrl+m", what: "move the selected file/folder to another folder", run: moveSelected },
-  { id: "zen", combo: "alt+z", what: "zen mode (fullscreen, typewriter) — also F11", run: () => void toggleZen() },
+  { id: "writing_mode", combo: "alt+z", what: "writing mode — just the words (also F11)", run: () => void toggleWriting() },
+  { id: "footnote", combo: "ctrl+alt+f", what: "footnote — add one, or jump back from its entry", run: () => format(footnote) },
+  { id: "page_break", combo: "ctrl+alt+enter", what: "page break (for PDF and print)", run: () => format(insertPageBreak) },
+  { id: "format_toolbar", combo: "", what: "format toolbar (markdown buttons above the editor)", run: toggleFormatBar },
+  { id: "file_format", combo: "", what: "encoding and line endings…", run: () => void pickFormat() },
+  ...(platform.isTauri
+    ? [
+        { id: "terminal", combo: "ctrl+`", what: "terminal panel", run: toggleTerminal },
+        { id: "open_terminal", combo: "ctrl+shift+`", what: "open in your terminal app", run: () => void openTerminalApp() },
+      ]
+    : []),
 ];
 
 function inPane2() {
@@ -4015,9 +4297,17 @@ function showShortcuts() {
 
 function onKeydown(e: KeyboardEvent) {
   const mod = e.ctrlKey || e.metaKey;
+  // keys typed into the terminal are the shell's, except the one that hides it
+  if ((e.target as HTMLElement).closest?.("#terminal-host") && e.key !== "F11") {
+    if (isTerminalKey(e)) {
+      e.preventDefault();
+      toggleTerminal();
+    }
+    return;
+  }
   if (e.key === "F11") {
     e.preventDefault();
-    return void toggleZen();
+    return void toggleWriting();
   }
   // F2 renames the selected tree row (or the open file). Skip when a modal
   // input/select has focus; the editor is a contenteditable div, so rename
@@ -4085,7 +4375,11 @@ function onKeydown(e: KeyboardEvent) {
   }
 }
 
+const isTerminalKey = (e: KeyboardEvent) =>
+  comboCandidates(e).some((combo) => boundKeys.get(combo) === toggleTerminal);
+
 function toggleSidebar() {
+  if (!root) return void chooseFolder(); // nothing to show without a folder
   const sb = $("#sidebar");
   const hidden = sb.style.display === "none";
   sb.style.display = hidden ? "" : "none";
@@ -4135,6 +4429,11 @@ async function init() {
   config = await api.loadConfig();
   const themesDir = await api.themesDirPath();
   configFilePath = themesDir.replace(/themes$/, "config.toml");
+  draftsDir = themesDir.replace(/themes$/, "drafts");
+  document.body.classList.add("no-folder"); // until openRoot
+  document.body.classList.toggle("desktop", platform.isTauri);
+  drawIcons();
+  buildFormatBar();
 
   editor = new Editor($("#editor-host"), {
     onDocChanged: () => {
@@ -4201,7 +4500,18 @@ async function init() {
   $("#tb-calendar").addEventListener("click", () => ACTIONS.find((a) => a.id === "calendar")?.run());
   $("#tb-corkboard").addEventListener("click", () => ACTIONS.find((a) => a.id === "corkboard")?.run());
   $("#tb-scratchpad").addEventListener("click", () => openScratchpad());
+  $("#tb-terminal").addEventListener("click", toggleTerminal);
+  $("#tb-writing").addEventListener("click", () => void toggleWriting());
+  $("#writing-exit").addEventListener("click", () => void toggleWriting());
   $("#sb-mode").addEventListener("click", toggleLivePreview);
+  $("#sb-format").addEventListener("click", () => void pickFormat());
+  if (platform.isTauri) {
+    initTerminal({
+      cwd: terminalDir,
+      onHide: () => activeEditor().focus(),
+      isToggleKey: isTerminalKey,
+    });
+  }
   $("#tb-settings").addEventListener("click", () => openSettingsPanel());
   $("#tb-settings").addEventListener("contextmenu", (e) => {
     e.preventDefault();
@@ -4214,7 +4524,8 @@ async function init() {
     initMdKeyBar({
       activeView: () => (focusedPane === 2 && editor2 ? editor2.view : editor.view),
       openWikilink,
-      openSearch: () => showPane("search"),
+      newDocument: () => void (root ? newNote() : newDraft()),
+      commands: () => ACTIONS.map((a) => ({ label: a.what, run: a.run })),
       enabled: () => window.matchMedia("(pointer: coarse)").matches,
     });
   }
@@ -4232,6 +4543,12 @@ async function init() {
   window.addEventListener("blur", () => {
     if (dirty) void save();
     if (pane2Dirty) void savePane2();
+  });
+  // only the open folder is watched: a file from elsewhere is checked for
+  // outside changes when the window comes back to the front
+  window.addEventListener("focus", () => {
+    const loose = [currentPath, pane2Path].filter((p): p is string => !!p && !isInRoot(p));
+    if (loose.length && platform.isTauri) void onFsChanged(loose);
   });
 
   $("#folder-name").addEventListener("click", () => void switchFolder());
@@ -4303,7 +4620,7 @@ async function init() {
   }
   $("#btn-collapse").addEventListener("click", () => {
     expanded.clear();
-    localStorage.setItem("pt.expanded", "[]");
+    localStorage.setItem("text.expanded", "[]");
     renderTree();
   });
   $("#btn-sidebar").addEventListener("click", toggleSidebar);
@@ -4358,10 +4675,17 @@ async function init() {
   void renderWelcome(); // context-aware new-tab screen (rebuilt once a file opens)
 
   // init params come from the backend: CLI args for the main window
-  // (`pt <file|dir>`), or the hand-over to new-window / detached tabs.
+  // (`text <file|dir>`), or the hand-over to new-window / detached tabs.
   // without params, the main window restores its previous session.
   const params = await api.windowInitParams().catch(() => null);
-  const startRoot = params?.root ?? config.root;
+  // `text <file>`, "open with…", a detached loose tab: that file and nothing
+  // else. No folder is opened or adopted.
+  if (params?.file && !params.root) {
+    oneOff = true;
+    await api.createFile(params.file).catch(() => {}); // `text newnote.md`
+    await openFile(params.file);
+  }
+  const startRoot = oneOff ? null : (params?.root ?? config.root);
   if (startRoot) {
     try {
       // the full vault walk (and watcher setup) runs while the first file
@@ -4386,9 +4710,15 @@ async function init() {
       // the folder is gone (unmounted drive, renamed) — back to the welcome
       // screen, without an issue bar left over from optimistic tab opens
       config.root = null;
+      root = null;
+      document.body.classList.add("no-folder");
       hideIssue();
+      if (!currentPath) void renderWelcome();
     }
+  } else if (isMain && !oneOff) {
+    await restoreSession(); // loose files and drafts from last time
   }
+  sessionRead = true; // `text <folder>` skips the restore
 
   // app is ready (root opened) — let mods run their startup work
   for (const fn of modStartupHooks) {

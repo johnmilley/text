@@ -1,5 +1,5 @@
 # text — Ayu Mirage: the minimalist mid-dark ayu variant.
-# See pt-dark.toml for the token reference.
+# See text-dark.toml for the token reference.
 
 name = "Ayu Mirage"
 dark = true

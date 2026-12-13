@@ -45,8 +45,13 @@ Policy as a `<meta>` tag (GitHub Pages cannot send HTTP headers) — see
 embed remote images; an attacker image URL leaks at most your IP, not data.
 
 Verified headless: the app boots under the policy and an `<img onerror>`
-payload is refused. Tauri builds and `npm run dev` (HMR needs inline/ws) are
-exempt — the policy applies exactly where the token exists.
+payload is refused. `npm run dev` (HMR needs inline/ws) is exempt.
+
+The **desktop app** has its own policy (`csp` in `src-tauri/tauri.conf.json`)
+for the same reason with higher stakes: script in the app window could reach
+the filesystem and, since the terminal panel, a shell. `script-src 'self'`
+refuses inline handlers and remote scripts there too, verified in the real
+webview. `connect-src` allows `https:` because mods are given network access.
 
 ### The shared `*.github.io` origin (accepted, with a rule)
 
@@ -90,11 +95,20 @@ vault ever moves into a dedicated app folder.
 - **File history** (`Ctrl+Shift+H`) stores nothing extra on the web: it
   lists Dropbox's own file revisions and downloads one on request. Only the
   desktop build keeps local snapshots, and it keeps them in
-  `~/.config/pt/history/`, outside the notes folder — so note content is
+  `~/.config/text/history/`, outside the notes folder — so note content is
   never uploaded, never cached by the service worker, and never written
   anywhere the sync client can see it. Worth knowing on the desktop side:
   that directory holds plaintext copies of recent note versions and is only
   as protected as the user account, the same as the notes themselves.
+
+- **The terminal panel** is desktop-only and runs the user's own shell with
+  the user's own rights, as any terminal does. Only the app's bundled frontend
+  can start one; rendered notes are inserted as HTML, where `<script>` tags
+  don't run. Anything that would let a note's content run script in the app
+  window is therefore serious: it could reach the shell. The desktop policy
+  above is what prevents it.
+- **PDF export** lays notes out in a separate off-screen view with scripting
+  off and no access to the app.
 
 ## Invariants to keep when changing code
 

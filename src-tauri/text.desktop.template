@@ -1,9 +1,10 @@
 [Desktop Entry]
 Categories=Utility;TextEditor;
 {{#if comment}}Comment={{comment}}{{/if}}
-Exec={{exec}}
-StartupWMClass=pt
-Icon=com.johnathan.pt
+Exec={{exec}} %f
+MimeType=text/plain;text/markdown;text/x-markdown;
+StartupWMClass=text
+Icon=com.johnathan.text
 Name={{name}}
 Terminal=false
 Type=Application

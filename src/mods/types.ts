@@ -1,5 +1,5 @@
 /**
- * The mod (extension) API for `pt`.
+ * The mod (extension) API for `text`.
  *
  * A mod is a small TypeScript module that receives a {@link TextAPI} object and
  * registers commands, right-click items, toolbar buttons, and startup hooks
@@ -102,7 +102,8 @@ export interface TextAPI {
      * files, and any manual (corkboard) arrangement applied — the order a
      * writer has put their chapters/scenes in. */
     listTreeSorted(root: string): Promise<Entry[]>;
-    /** Read a UTF-8 text file. */
+    /** Read a text file in whatever encoding it uses. Unsaved edits in an open
+     * editor are saved first. */
     readText(path: string): Promise<string>;
     /** Read any file (incl. binaries) as base64. */
     readBase64(path: string): Promise<string>;
@@ -140,6 +141,11 @@ export interface TextAPI {
      * resolve against the folder.
      */
     markdownToHtml(text: string): Promise<string>;
+    /** An image target as written in the note at `fromNote` → a `data:` URL
+     * (or the URL itself when it's remote); `null` when there's no such file. */
+    resolveImage(target: string, fromNote: string): Promise<string | null>;
+    /** The PDF page size in effect: the `paper` setting, or the region's. */
+    paper(): "letter" | "a4";
   };
   notes: {
     /** Metadata (frontmatter, tags, tasks) for every note in the open folder,
@@ -164,6 +170,17 @@ export interface TextAPI {
     prompt(label: string, initial?: string): Promise<string | null>;
     /** Close the modal opened via info/confirm/prompt. */
     close(): void;
+    /**
+     * Turn a self-contained HTML document into a PDF. On Linux this asks where
+     * to save and writes the file; elsewhere it opens the print dialog, which
+     * offers "Save as PDF". `near` (a note path) sets where the dialog starts.
+     * Resolves to a line describing what happened, or `null` if cancelled.
+     */
+    savePdf(
+      html: string,
+      name: string,
+      opts?: { near?: string; paper?: "letter" | "a4" },
+    ): Promise<string | null>;
     /** Hand the user a generated file as a browser download (web/PWA). */
     download(name: string, bytes: Uint8Array, mime: string): void;
   };

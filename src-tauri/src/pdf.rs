@@ -1,0 +1,110 @@
+//! Straight-to-file PDF export.
+//!
+//! Linux only: WebKitGTK can print a document to a PDF with no dialog. The
+//! page is laid out in an off-screen web view of its own, with scripting off
+//! and no access to the app. Elsewhere the frontend falls back to the system
+//! print dialog, which has "Save as PDF".
+
+/// Lay out `html` (self-contained) on `paper` ("letter" or "a4") into `dest`.
+#[tauri::command]
+pub async fn export_pdf(
+    app: tauri::AppHandle,
+    html: String,
+    dest: String,
+    paper: String,
+) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let target = dest.clone();
+        app.run_on_main_thread(move || linux::print(&html, &target, &paper, tx))
+            .map_err(|e| e.to_string())?;
+        let result = tauri::async_runtime::spawn_blocking(move || {
+            rx.recv_timeout(std::time::Duration::from_secs(120))
+                .unwrap_or_else(|_| Err("timed out laying out the PDF".into()))
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+        // the print backend reports success even when it wrote nothing
+        result.and_then(|()| match std::fs::metadata(&dest) {
+            Ok(meta) if meta.len() > 0 => Ok(()),
+            _ => Err(format!("nothing was written to {dest}")),
+        })
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (app, html, dest, paper);
+        Err("direct PDF export is not available on this platform".into())
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod linux {
+    use gtk::glib;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    use std::sync::mpsc::Sender;
+    use webkit2gtk::{
+        LoadEvent, PrintOperation, PrintOperationExt, SettingsExt, WebView, WebViewExt,
+    };
+
+    const MARGIN_MM: f64 = 20.0;
+
+    /// What has to outlive the asynchronous print; dropped when it finishes.
+    type Job = Rc<RefCell<Option<(WebView, Option<PrintOperation>)>>>;
+
+    pub fn print(html: &str, dest: &str, paper: &str, done: Sender<Result<(), String>>) {
+        let view = WebView::new();
+        if let Some(settings) = WebViewExt::settings(&view) {
+            settings.set_enable_javascript(false);
+            settings.set_print_backgrounds(true); // ==highlights==, code blocks
+        }
+
+        let uri = match glib::filename_to_uri(dest, None) {
+            Ok(uri) => uri,
+            Err(e) => return drop(done.send(Err(e.to_string()))),
+        };
+        let options = gtk::PrintSettings::new();
+        // GTK names its PDF "printer" in the user's language
+        options.set_printer(&glib::dgettext(Some("gtk30"), "Print to File"));
+        options.set("output-uri", Some(uri.as_str()));
+        options.set("output-file-format", Some("pdf"));
+
+        let page = gtk::PageSetup::new();
+        let name = if paper == "a4" { "iso_a4" } else { "na_letter" };
+        page.set_paper_size_and_default_margins(&gtk::PaperSize::new(Some(name)));
+        page.set_top_margin(MARGIN_MM, gtk::Unit::Mm);
+        page.set_bottom_margin(MARGIN_MM, gtk::Unit::Mm);
+        page.set_left_margin(MARGIN_MM, gtk::Unit::Mm);
+        page.set_right_margin(MARGIN_MM, gtk::Unit::Mm);
+
+        let job: Job = Rc::new(RefCell::new(Some((view.clone(), None))));
+        view.connect_load_changed(move |view, event| {
+            if event != LoadEvent::Finished {
+                return;
+            }
+            let op = PrintOperation::new(view);
+            op.set_print_settings(&options);
+            op.set_page_setup(&page);
+            let failed = Rc::new(RefCell::new(None::<String>));
+            op.connect_failed({
+                let failed = failed.clone();
+                move |_, error| *failed.borrow_mut() = Some(error.to_string())
+            });
+            op.connect_finished({
+                let (job, done) = (job.clone(), done.clone());
+                move |_| {
+                    let _ = done.send(failed.borrow_mut().take().map_or(Ok(()), Err));
+                    // not from inside its own signal handler
+                    let job = job.clone();
+                    glib::idle_add_local_once(move || drop(job.borrow_mut().take()));
+                }
+            });
+            if let Some(slot) = job.borrow_mut().as_mut() {
+                slot.1 = Some(op.clone());
+            }
+            op.print();
+        });
+        view.load_html(html, None);
+    }
+}

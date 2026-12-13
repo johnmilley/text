@@ -14,6 +14,7 @@ import {
 } from "@codemirror/state";
 import { syntaxTree } from "@codemirror/language";
 import { frontmatterLines } from "./mdstyle";
+import { PAGE_BREAK_RE } from "./mdactions";
 import { type Align, alignOf, isSepRow, isTableLine } from "./tables";
 
 /**
@@ -117,6 +118,18 @@ class RuleWidget extends WidgetType {
     const hr = document.createElement("span");
     hr.className = "cm-hr";
     return hr;
+  }
+}
+
+/** An explicit page break, drawn as the edge between two sheets. */
+class PageBreakWidget extends WidgetType {
+  eq() {
+    return true;
+  }
+  toDOM() {
+    const mark = document.createElement("span");
+    mark.className = "page-break";
+    return mark;
   }
 }
 
@@ -242,7 +255,17 @@ function buildLive(view: EditorView): DecorationSet {
           case "LinkTitle":
             // an Image's markers belong to the embed widget in images.ts,
             // which replaces the whole `![alt](src)` in one go
-            if (parent === "Link") hide(node.from, node.to);
+            if (parent !== "Link") return;
+            const { from: linkFrom, to: linkTo } = node.node.parent!;
+            const linkText = state.sliceDoc(linkFrom, linkTo);
+            // a footnote reference reads as its bare number, its entry's
+            // label stays as typed
+            if (/^\[\^[^\]\s]+\]$/.test(linkText)) {
+              const entry = linkFrom === state.doc.lineAt(linkFrom).from && state.sliceDoc(linkTo, linkTo + 1) === ":";
+              if (!entry) hide(node.from, node.from === linkFrom ? node.to + 1 : node.to);
+              return;
+            }
+            hide(node.from, node.to);
             return;
 
           case "HorizontalRule": {
@@ -268,6 +291,13 @@ function buildLive(view: EditorView): DecorationSet {
     codeRanges.some(([a, b]) => from >= a && to <= b);
 
   for (const { from: vFrom, to: vTo } of view.visibleRanges) {
+    for (let pos = vFrom; pos <= vTo; ) {
+      const line = state.doc.lineAt(pos);
+      if (PAGE_BREAK_RE.test(line.text) && !inCode(line.from, line.to)) {
+        hide(line.from, line.to, Decoration.replace({ widget: new PageBreakWidget() }));
+      }
+      pos = line.to + 1;
+    }
     const text = state.doc.sliceString(vFrom, vTo);
     for (const m of text.matchAll(WIKILINK_RE)) {
       const from = vFrom + m.index;

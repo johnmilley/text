@@ -1,9 +1,9 @@
 ---
 name: verify
-description: Drive the pt editor's frontend headlessly (no Xvfb needed) to verify UI changes end-to-end.
+description: Drive the text editor's frontend headlessly (no Xvfb needed) to verify UI changes end-to-end.
 ---
 
-# Verifying frontend changes in `pt`
+# Verifying frontend changes in `text`
 
 The app is Tauri (webkit2gtk) and this machine has no Xvfb/xdotool, but every
 frontend change can be verified by booting the **real app** in headless
@@ -26,7 +26,7 @@ the Rust core fills in production.
 
 Anything gated on `!platform.isTauri` never runs under the Tauri stub. To test
 it, inject **dropbox-fetch-stub.js** (in this dir) instead: it seeds a fake
-Dropbox token + `pt.config` in localStorage and answers the Dropbox HTTP API
+Dropbox token + `text.config` in localStorage and answers the Dropbox HTTP API
 at the `window.fetch` level with an in-memory `/notes` vault, so the real web
 boot path (auth gate → Dropbox backend) runs for real. Add
 `page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })`
@@ -40,7 +40,7 @@ gap = 0) — correct for screenshots.
   `dispatchEvent` clicks don't move the CodeMirror cursor and don't open tree rows.
 - Clicking a tree row opens the file **in the current tab**; to get a second tab
   click `#tab-new` first.
-- Session tabs restore from `localStorage` (`pt.tabs`) — a fresh headless
+- Session tabs restore from `localStorage` (`text.tabs`) — a fresh headless
   profile starts clean, no stubbing needed.
 - To test a light theme, edit the stub's `THEME` colors (copy tokens from
   `src-tauri/themes/*.toml`).

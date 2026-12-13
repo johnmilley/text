@@ -7,8 +7,7 @@
 
 import type { Config } from "../api";
 
-const KEY = "pt.config";
-const OLD_KEY = "text.config"; // pre-rename key, migrated in loadConfigLocal
+const KEY = "text.config";
 
 const defaultKeys = (): Record<string, string> => ({
   quick_switch: "ctrl+p",
@@ -33,11 +32,11 @@ const defaultKeys = (): Record<string, string> => ({
   preview: "ctrl+shift+m",
   focus_tree: "ctrl+e",
   calendar: "ctrl+shift+c",
-  zen: "alt+z",
+  writing_mode: "alt+z",
 });
 
 export const defaultConfig = (): Config => ({
-  theme: "pt-dark",
+  theme: "text-dark",
   font_size: 15,
   ui_font_size: 13,
   editor_font: "",
@@ -54,17 +53,25 @@ export const defaultConfig = (): Config => ({
   image_dir: "",
   sidebar_width: 240,
   sidebar_right: false,
-  zen_sidebar: false,
-  zen_typewriter: true,
+  writing_sidebar: false,
+  writing_typewriter: true,
   typewriter_anchor: "top",
   spellcheck: false,
   live_preview: true,
   status_bar: false,
   preview_replaces_editor: false,
+  show_extensions: true,
+  button_scale: 2,
+  toolbar_labels: false,
+  icon_pack: "material",
+  format_toolbar: false,
+  terminal: "",
+  paper: "",
   toolbar_capture: true,
   toolbar_calendar: true,
   toolbar_corkboard: true,
   toolbar_scratchpad: true,
+  toolbar_terminal: false,
   toolbar_preview: true,
   toolbar_order: ["capture", "calendar", "corkboard", "scratchpad"],
   keys: defaultKeys(),
@@ -73,11 +80,19 @@ export const defaultConfig = (): Config => ({
 export function loadConfigLocal(): Config {
   const base = defaultConfig();
   try {
-    // one-time migration from the pre-rename key, so an already-installed
-    // PWA doesn't appear to lose its theme/root/settings after the rename
-    const raw = localStorage.getItem(KEY) ?? localStorage.getItem(OLD_KEY);
+    const raw = localStorage.getItem(KEY);
     if (!raw) return base;
-    const stored = JSON.parse(raw) as Partial<Config>;
+    const stored = JSON.parse(raw) as Partial<Config> & Record<string, unknown>;
+    // zen mode became writing mode
+    for (const part of ["sidebar", "typewriter"] as const) {
+      const old = stored[`zen_${part}`];
+      if (typeof old === "boolean") stored[`writing_${part}`] ??= old;
+      delete stored[`zen_${part}`];
+    }
+    if (stored.keys?.zen) {
+      stored.keys.writing_mode = stored.keys.zen;
+      delete stored.keys.zen;
+    }
     return { ...base, ...stored, keys: { ...base.keys, ...(stored.keys ?? {}) } };
   } catch {
     return base;

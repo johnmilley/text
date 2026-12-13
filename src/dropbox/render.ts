@@ -106,9 +106,77 @@ const mdHighlight = {
   },
 };
 
+// footnotes, in the markup pulldown-cmark produces on desktop. Numbers go by
+// first appearance, whatever the labels are.
+let footnoteNumbers = new Map<string, number>();
+let footnoteLabels = new Set<string>();
+const FOOTNOTE_DEF_RE = /^ {0,3}\[\^([^\]\s]+)\]:[ \t]*/;
+
+const footnoteNumber = (label: string): number => {
+  if (!footnoteNumbers.has(label)) footnoteNumbers.set(label, footnoteNumbers.size + 1);
+  return footnoteNumbers.get(label)!;
+};
+
+const footnoteRef = {
+  name: "footnoteref",
+  level: "inline" as const,
+  start: (src: string) => src.indexOf("[^"),
+  tokenizer(src: string): Tokens.Generic | undefined {
+    const m = /^\[\^([^\]\s]+)\]/.exec(src);
+    if (!m || !footnoteLabels.has(m[1])) return undefined;
+    return { type: "footnoteref", raw: m[0], label: m[1] };
+  },
+  renderer: (t: Tokens.Generic) =>
+    `<sup class="footnote-reference"><a href="#${esc(t.label)}">${footnoteNumber(t.label)}</a></sup>`,
+};
+
+const footnoteDef = {
+  name: "footnotedef",
+  level: "block" as const,
+  start: (src: string) => {
+    const i = src.search(/\n {0,3}\[\^[^\]\s]+\]:/);
+    return i < 0 ? undefined : i + 1;
+  },
+  tokenizer(this: TokenizerThis, src: string): Tokens.Generic | undefined {
+    const m = FOOTNOTE_DEF_RE.exec(src);
+    if (!m) return undefined;
+    // up to the next entry or blank line; indented paragraphs after it belong
+    const lines = src.split("\n");
+    let n = 1;
+    while (n < lines.length) {
+      const blank = !lines[n].trim();
+      if (blank ? !/^ {4}\S/.test(lines[n + 1] ?? "") : FOOTNOTE_DEF_RE.test(lines[n])) break;
+      n++;
+    }
+    const raw = lines.slice(0, n).join("\n") + (n < lines.length ? "\n" : "");
+    const body = raw.slice(m[0].length).replace(/\n {4}/g, "\n");
+    return { type: "footnotedef", raw, label: m[1], tokens: this.lexer.blockTokens(body, []) };
+  },
+  renderer(this: RendererThis, t: Tokens.Generic): string {
+    const n = footnoteNumber(t.label);
+    return (
+      `<div class="footnote-definition" id="${esc(t.label)}">` +
+      `<sup class="footnote-definition-label">${n}</sup>\n${this.parser.parse(t.tokens ?? [])}</div>\n`
+    );
+  },
+};
+
+// `<!-- pagebreak -->` alone on a line, or \newpage as its own paragraph
+const pageBreak = {
+  name: "pagebreak",
+  level: "block" as const,
+  tokenizer(src: string): Tokens.Generic | undefined {
+    const m =
+      /^ {0,3}<!--\s*page[ -]?break\s*-->[ \t]*(?:\n+|$)/.exec(src) ??
+      /^ {0,3}\\(?:newpage|pagebreak)[ \t]*(?:\n[ \t]*(?:\n+|$)|$)/.exec(src);
+    return m ? { type: "pagebreak", raw: m[0] } : undefined;
+  },
+  renderer: () => '<div class="page-break" role="separator"></div>\n',
+};
+
 const md = new Marked({ gfm: true });
 md.use({
-  extensions: [wikiEmbed, wikiLink, mdHighlight],
+  extensions: [wikiEmbed, wikiLink, mdHighlight, footnoteRef, footnoteDef, pageBreak],
   renderer: {
     image({ href, text }: Tokens.Image): string {
       return embedHtml(href, text, false);
@@ -134,5 +202,7 @@ const FRONTMATTER_RE = /^---\r?\n[\s\S]*?\r?\n(?:---|\.\.\.)(?:\r?\n|$)/;
 
 export function renderPreview(text: string): string {
   const body = text.replace(FRONTMATTER_RE, "");
+  footnoteNumbers = new Map();
+  footnoteLabels = new Set(Array.from(body.matchAll(/^ {0,3}\[\^([^\]\s]+)\]:/gm), (m) => m[1]));
   return md.parse(body, { breaks: singleLineBreaks, async: false });
 }

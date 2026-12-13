@@ -51,7 +51,7 @@ fn path_key(path: &str) -> String {
     format!("{stem}-{hash:016x}")
 }
 
-/// `~/.config/pt/history/<file-key>/`, created on demand.
+/// `~/.config/text/history/<file-key>/`, created on demand.
 ///
 /// History lives beside the config rather than inside the notes folder on
 /// purpose: it must not sync (Dropbox would carry every version of every

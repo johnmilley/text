@@ -92,7 +92,7 @@ const notHidden = "** stays visible in code **";
   };
 
   const CONFIG = {
-    theme: "pt-dark",
+    theme: "text-dark",
     font_size: 15,
     ui_font_size: 13,
     editor_font: "",
@@ -109,17 +109,25 @@ const notHidden = "** stays visible in code **";
     image_dir: "",
     sidebar_width: 240,
     sidebar_right: false,
-    zen_sidebar: false,
-    zen_typewriter: true,
+    writing_sidebar: false,
+    writing_typewriter: true,
     typewriter_anchor: "top",
     spellcheck: false,
     live_preview: true,
     status_bar: true,
     preview_replaces_editor: false,
+    show_extensions: true,
+    button_scale: 2,
+    toolbar_labels: false,
+    icon_pack: "material",
+    format_toolbar: false,
+    terminal: "",
+    paper: "",
     toolbar_capture: true,
     toolbar_calendar: true,
     toolbar_corkboard: true,
     toolbar_scratchpad: true,
+    toolbar_terminal: false,
     toolbar_preview: true,
     toolbar_order: ["capture", "calendar", "corkboard", "scratchpad"],
     keys: {},
@@ -145,15 +153,16 @@ const notHidden = "** stays visible in code **";
     ],
   };
 
-  const THEME = { id: "pt-dark", name: "pt dark", dark: true, colors: {}, fonts: {}, css: null };
+  const THEME = { id: "text-dark", name: "text dark", dark: true, colors: {}, fonts: {}, css: null };
 
   let cbId = 0;
   const handlers = {
     load_config: () => ({ ...CONFIG }),
     save_config: () => null,
     list_themes: () => [THEME],
-    themes_dir_path: () => "/vault/.themes",
-    window_init_params: () => null,
+    themes_dir_path: () => "/config/themes",
+    // set window.__init before load to test `text <file>`: { root: null, file }
+    window_init_params: () => window.__init ?? null,
     list_tree: () => TREE,
     // real backend: dir path → order from that dir's .corkboard file
     folder_orders: () => {
@@ -167,12 +176,23 @@ const notHidden = "** stays visible in code **";
     watch_root: () => null,
     read_file: ({ path }) => {
       if (!(path in FILES)) throw new Error(`no such file: ${path}`);
-      return { content: FILES[path], mtime: 2 };
+      return { content: FILES[path], mtime: 2, encoding: "UTF-8", eol: "LF" };
     },
     stat_mtime: () => 2,
-    write_file: ({ path, content }) => { FILES[path] = content; return { mtime: 3, conflict: false }; },
+    write_file: ({ path, content }) => { FILES[path] = content; return { mtime: 3, conflict: false, converted_from: null }; },
     write_text_file: ({ path, content }) => { FILES[path] = content; },
-    create_file: ({ path }) => { FILES[path] = ""; },
+    create_file: ({ path }) => { if (path in FILES) throw `${path} already exists`; FILES[path] = ""; },
+    set_file_format: () => null,
+    new_draft: ({ name }) => { const p = `/config/drafts/${name}`; FILES[p] = ""; return p; },
+    discard_empty_draft: ({ path }) => { if (FILES[path] === "") delete FILES[path]; },
+    move_file: ({ from, to }) => { FILES[to] = FILES[from]; delete FILES[from]; },
+    open_terminal: () => null,
+    // no shell behind the panel: echo what is typed
+    term_open: ({ output }) => { window.__term = output; output.onmessage?.(new TextEncoder().encode("$ ").buffer); return 1; },
+    term_write: ({ data }) => { window.__term.onmessage?.(new TextEncoder().encode(data.replace("\r", "\r\n$ ")).buffer); },
+    term_resize: () => null,
+    term_close: () => null,
+    export_pdf: (args) => { window.__pdf = args; },
     create_dir: () => null,
     collect_notes: () => [],
     search_text: ({ query, opts }) => {
@@ -204,6 +224,8 @@ const notHidden = "** stays visible in code **";
     compile_latex: () => ({ ok: false, pdf_path: "", log: "! LaTeX Error: stub compile — pdflatex is not actually installed in this headless smoke test." }),
   };
 
+  window.__files = FILES; // the fake disk, for scripts to inspect and extend
+
   window.__TAURI_INTERNALS__ = {
     metadata: {
       currentWindow: { label: "main" },
@@ -224,6 +246,8 @@ const notHidden = "** stays visible in code **";
         if (cmd.endsWith("scale_factor")) return 1;
         return null;
       }
+      // set window.__savePath to what the save dialog should answer
+      if (cmd === "plugin:dialog|save") return (window.__savePath ?? null);
       if (cmd.startsWith("plugin:")) return null;
       const h = handlers[cmd];
       if (!h) {

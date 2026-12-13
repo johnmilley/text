@@ -153,7 +153,7 @@ function buildSlideDeck(body: HTMLElement): string {
 
 /** ```mermaid fences become static SVG — published pages ship no script.
  * A diagram that fails to parse stays a code block, readable as source. */
-async function inlineMermaid(body: HTMLElement): Promise<void> {
+export async function inlineMermaid(body: HTMLElement): Promise<void> {
   for (const code of Array.from(
     body.querySelectorAll<HTMLElement>("pre > code.language-mermaid"),
   )) {

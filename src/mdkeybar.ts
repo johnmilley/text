@@ -1,106 +1,57 @@
 /**
- * Mobile markdown accessory bar (the "markdown keyboard"): a thumb row that
- * floats directly on top of the on-screen keyboard while the editor has focus
- * on a phone, iA-Writer-style. The bar keeps only the essentials — undo/redo,
- * `#` (tap again to deepen the heading), bold, italic — spread edge to edge
- * so nothing scrolls; every other formatting action lives behind the ⌘
- * button in a grid sheet above the bar (code/highlight/strike, wikilink/link,
- * list/task/quote, search/hide keyboard). A contextual "open →" chip appears
- * when the caret sits inside a [[wikilink]], which is how links are followed
- * on touch (a plain tap only moves the caret).
+ * The phone key bar: a floating pill that rides on top of the on-screen
+ * keyboard while the editor has focus, laid out like iA Writer's. Left to
+ * right: find, previous / next, hide keyboard, undo, redo, ⌘. Previous and
+ * next step through matches while the find panel is open, and from heading to
+ * heading when it isn't.
+ *
+ * ⌘ opens a card of everything else: new document, headings, lists, links,
+ * footnotes, page breaks, a row of inline styles, and a field that searches
+ * every command in the app. A contextual "open →" chip appears when the caret
+ * sits inside a [[wikilink]], since a plain tap only moves the caret.
  *
  * Web build only, and only when a soft keyboard is plausible (coarse pointer).
  * Positioning tracks window.visualViewport every animation frame while the
- * bar is visible — event-driven updates proved to miss iOS keyboard
+ * bar is visible: event-driven updates proved to miss iOS keyboard
  * transitions, leaving the bar stranded mid-screen or under the keyboard.
  */
 
-import { redo, undo } from "@codemirror/commands";
+import { redo, redoDepth, undo, undoDepth } from "@codemirror/commands";
+import { findNext, findPrevious, openSearchPanel, searchPanelOpen } from "@codemirror/search";
 import type { EditorView } from "@codemirror/view";
+import { fuzzyFilter } from "./fuzzy";
+import { iconEl } from "./icons";
+import { cycleHeading, FORMAT, type FormatItem } from "./mdactions";
 import { wikilinkAt } from "./mdstyle";
-
-/** Wrap the selection in `left`…`right`, or drop an empty pair at the caret. */
-function wrap(view: EditorView, left: string, right = left): void {
-  const { from, to } = view.state.selection.main;
-  if (from === to) {
-    view.dispatch({
-      changes: { from, insert: left + right },
-      selection: { anchor: from + left.length },
-    });
-  } else {
-    view.dispatch({
-      changes: [
-        { from, insert: left },
-        { from: to, insert: right },
-      ],
-      selection: { anchor: from + left.length, head: to + left.length },
-    });
-  }
-  view.focus();
-}
-
-/** Toggle a line prefix ("- ", "> ", "- [ ] ") over the selected lines. */
-function linePrefix(view: EditorView, prefix: string): void {
-  const { doc, selection } = view.state;
-  const first = doc.lineAt(selection.main.from).number;
-  const last = doc.lineAt(selection.main.to).number;
-  const specs: { from: number; to?: number; insert?: string }[] = [];
-  for (let n = first; n <= last; n++) {
-    const line = doc.line(n);
-    if (line.text.startsWith(prefix)) {
-      specs.push({ from: line.from, to: line.from + prefix.length });
-    } else {
-      specs.push({ from: line.from, insert: prefix });
-    }
-  }
-  // map the caret with assoc +1 so an insertion at the line start pushes it
-  // *after* the marker (ready to type), not behind it
-  const changes = view.state.changes(specs);
-  view.dispatch({ changes, selection: selection.map(changes, 1) });
-  view.focus();
-}
-
-/** Each tap adds one `#`: plain line → "# ", "# " → "## ", … capped at 6. */
-function heading(view: EditorView): void {
-  const { doc, selection } = view.state;
-  const first = doc.lineAt(selection.main.from).number;
-  const last = doc.lineAt(selection.main.to).number;
-  const specs: { from: number; insert: string }[] = [];
-  for (let n = first; n <= last; n++) {
-    const line = doc.line(n);
-    if (line.text.startsWith("#")) {
-      const hashes = /^#+/.exec(line.text)![0].length;
-      if (hashes < 6) specs.push({ from: line.from, insert: "#" });
-    } else {
-      specs.push({ from: line.from, insert: "# " });
-    }
-  }
-  if (!specs.length) return view.focus();
-  const changes = view.state.changes(specs);
-  view.dispatch({ changes, selection: selection.map(changes, 1) });
-  view.focus();
-}
-
-/** [label, tooltip, action, extra class] — label is shown on the button. */
-type Btn = [string, string, (v: EditorView) => void, string?];
-
-const BUTTONS: Btn[] = [
-  ["↺", "Undo", (v) => void undo(v)],
-  ["↻", "Redo", (v) => void redo(v)],
-  ["#", "Heading (tap again to deepen)", heading],
-  ["B", "Bold", (v) => wrap(v, "**"), "mk-b"],
-  ["I", "Italic", (v) => wrap(v, "*"), "mk-i"],
-];
 
 export interface KeyBarOptions {
   /** The editor view that currently holds focus, or null. */
   activeView: () => EditorView | null;
   /** Follow a wikilink target (same handler the desktop Ctrl+click uses). */
   openWikilink: (target: string) => void;
-  /** Open the search pane (lives in the ⌘ sheet, iA-style). */
-  openSearch: () => void;
-  /** Whether to mount at all — web build on a touch device. */
+  newDocument: () => void;
+  /** Every command in the app, for the card's search field. */
+  commands: () => { label: string; run: () => void }[];
+  /** Whether to mount at all: web build on a touch device. */
   enabled: () => boolean;
+}
+
+/** Move the caret to the nearest heading before / after it. */
+function jumpHeading(view: EditorView, dir: 1 | -1): void {
+  const { doc, selection } = view.state;
+  let fence = false;
+  const heads: number[] = [];
+  for (let n = 1; n <= doc.lines; n++) {
+    const { text } = doc.line(n);
+    if (/^\s{0,3}(`{3,}|~{3,})/.test(text)) fence = !fence;
+    else if (!fence && /^#{1,6}\s/.test(text)) heads.push(n);
+  }
+  const here = doc.lineAt(selection.main.head).number;
+  const to =
+    dir > 0
+      ? (heads.find((n) => n > here) ?? doc.lines)
+      : (heads.filter((n) => n < here).pop() ?? 1);
+  view.dispatch({ selection: { anchor: doc.line(to).to }, scrollIntoView: true });
 }
 
 export function initMdKeyBar(opts: KeyBarOptions): void {
@@ -109,169 +60,249 @@ export function initMdKeyBar(opts: KeyBarOptions): void {
   const bar = document.createElement("div");
   bar.id = "md-keybar";
   bar.hidden = true;
-  const row = document.createElement("div");
-  row.className = "mk-row";
-  bar.appendChild(row);
 
-  // contextual "open link" chip, at the left edge when a wikilink is under the
-  // caret; hidden otherwise
-  const openBtn = document.createElement("button");
-  openBtn.className = "mk-btn mk-open";
-  openBtn.hidden = true;
-  openBtn.tabIndex = -1;
-  openBtn.textContent = "open →";
-  let openTarget: string | null = null;
-  // pointerdown-preventDefault keeps the editor's selection/focus while tapping
-  openBtn.addEventListener("pointerdown", (e) => e.preventDefault());
-  openBtn.addEventListener("click", () => {
-    if (openTarget) opts.openWikilink(openTarget);
-  });
-  row.appendChild(openBtn);
+  // preventDefault on pointerdown keeps the caret and the keyboard up
+  const keepFocus = (b: HTMLElement) =>
+    b.addEventListener("pointerdown", (e) => e.preventDefault());
 
-  const mkBtn = (label: string, title: string, cls: string | undefined, run: () => void) => {
+  const mkBtn = (icon: string, title: string, cls: string, run: (v: EditorView) => void) => {
     const b = document.createElement("button");
-    b.className = "mk-btn" + (cls ? ` ${cls}` : "");
-    b.textContent = label;
+    b.className = cls;
     b.title = title;
     b.setAttribute("aria-label", title);
     b.tabIndex = -1;
-    b.addEventListener("pointerdown", (e) => e.preventDefault());
-    b.addEventListener("click", run);
+    b.append(iconEl(icon));
+    keepFocus(b);
+    b.addEventListener("click", () => {
+      const v = opts.activeView();
+      if (v) run(v);
+    });
     return b;
   };
 
-  for (const [label, title, action, cls] of BUTTONS) {
-    row.appendChild(
-      mkBtn(label, title, cls, () => {
-        const v = opts.activeView();
-        if (v) action(v);
+  // ------------------------------------------------------------- the card
+  const card = document.createElement("div");
+  card.className = "mk-card";
+  card.hidden = true;
+
+  const menu = document.createElement("div");
+  menu.className = "mk-menu";
+  const group = (...rows: HTMLElement[]) => {
+    const g = document.createElement("div");
+    g.className = "mk-group";
+    g.append(...rows);
+    menu.append(g);
+  };
+  const menuRow = (icon: string, label: string, run: (v: EditorView) => void) => {
+    const b = mkBtn(icon, label, "mk-item", (v) => {
+      closeCard();
+      run(v);
+    });
+    const text = document.createElement("span");
+    text.textContent = label;
+    b.append(text);
+    return b;
+  };
+  const item = ({ icon, run }: FormatItem, label: string) => menuRow(icon, label, (v) => void run(v));
+
+  group(menuRow("new-note", "New document", () => opts.newDocument()));
+  group(
+    menuRow("heading", "Heading", (v) => void cycleHeading(v)),
+    item(FORMAT.list, "List"),
+    item(FORMAT.task, "Task"),
+    item(FORMAT.quote, "Quote"),
+  );
+  group(
+    item(FORMAT.footnote, "Footnote"),
+    item(FORMAT.wikilink, "Wikilink"),
+    item(FORMAT.link, "Link"),
+    item(FORMAT.pagebreak, "Page break"),
+  );
+  const styles = document.createElement("div");
+  styles.className = "mk-styles";
+  for (const f of [FORMAT.bold, FORMAT.italic, FORMAT.strike, FORMAT.highlight, FORMAT.code]) {
+    styles.append(
+      mkBtn(f.icon, f.label, `mk-style mk-${f.icon}`, (v) => {
+        closeCard();
+        f.run(v);
       }),
     );
   }
+  group(styles);
 
-  // ---- the ⌘ sheet: everything that isn't a thumb essential, as a grid of
-  // glyph-over-label buttons sized for thumbs
-  const sheet = document.createElement("div");
-  sheet.className = "mk-sheet";
-  sheet.hidden = true;
-  const closeSheet = () => {
-    sheet.hidden = true;
-    moreBtn.classList.remove("mk-on");
+  const results = document.createElement("div");
+  results.className = "mk-results";
+  results.hidden = true;
+
+  const field = document.createElement("label");
+  field.className = "mk-search";
+  const input = document.createElement("input");
+  input.placeholder = "Search commands";
+  input.setAttribute("aria-label", "Search commands");
+  input.autocapitalize = "off";
+  input.autocomplete = "off";
+  input.spellcheck = false;
+  input.enterKeyHint = "go";
+  field.append(iconEl("search"), input);
+
+  const runCommand = (run: () => void) => {
+    closeCard();
+    opts.activeView()?.focus(); // commands act on the editor, not this field
+    run();
   };
-  // rows of [glyph, label, action, extra class]
-  const SHEET: [string, string, (v: EditorView) => void, string?][][] = [
-    [
-      ["`…`", "code", (v) => wrap(v, "`")],
-      ["A", "highlight", (v) => wrap(v, "=="), "mk-hl"],
-      ["S", "strike", (v) => wrap(v, "~~"), "mk-s"],
-    ],
-    [
-      ["[[ ]]", "wikilink", (v) => wrap(v, "[[", "]]")],
-      ["[](url)", "link", (v) => wrap(v, "[", "](url)")],
-    ],
-    [
-      ["•", "list", (v) => linePrefix(v, "- ")],
-      ["☑", "task", (v) => linePrefix(v, "- [ ] ")],
-      [">", "quote", (v) => linePrefix(v, "> ")],
-    ],
-    [
-      ["⌕", "search", () => opts.openSearch()],
-      ["⌄", "hide keyboard", (v) => v.contentDOM.blur()],
-    ],
-  ];
-  for (const group of SHEET) {
-    const r = document.createElement("div");
-    r.className = "mk-sheet-row";
-    for (const [glyph, label, action, cls] of group) {
-      const b = document.createElement("button");
-      b.className = "mk-cmd" + (cls ? ` ${cls}` : "");
-      b.tabIndex = -1;
-      const g = document.createElement("span");
-      g.className = "mk-cmd-glyph";
-      g.textContent = glyph;
-      const l = document.createElement("span");
-      l.className = "mk-cmd-label";
-      l.textContent = label;
-      b.append(g, l);
-      b.addEventListener("pointerdown", (e) => e.preventDefault());
-      b.addEventListener("click", () => {
-        closeSheet();
-        const v = opts.activeView();
-        if (v) action(v);
-      });
-      r.appendChild(b);
+  const listCommands = () => {
+    const query = input.value.trim();
+    menu.hidden = !!query;
+    results.hidden = !query;
+    const found = fuzzyFilter(query, opts.commands(), (c) => c.label, 8);
+    results.replaceChildren(
+      ...found.map((c) => {
+        const b = document.createElement("button");
+        b.className = "mk-item";
+        b.textContent = c.label;
+        keepFocus(b);
+        b.addEventListener("click", () => runCommand(c.run));
+        return b;
+      }),
+    );
+    if (!found.length) {
+      const none = document.createElement("div");
+      none.className = "mk-none";
+      none.textContent = "No command matches";
+      results.append(none);
     }
-    sheet.appendChild(r);
+  };
+  input.addEventListener("input", listCommands);
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      results.querySelector("button")?.click();
+    } else if (e.key === "Escape") {
+      e.stopPropagation();
+      closeCard();
+      opts.activeView()?.focus();
+    }
+  });
+  card.append(menu, results, field);
+
+  // -------------------------------------------------------------- the pill
+  const row = document.createElement("div");
+  row.className = "mk-row";
+
+  const openBtn = document.createElement("button");
+  openBtn.className = "mk-open";
+  openBtn.hidden = true;
+  openBtn.tabIndex = -1;
+  openBtn.append("open", iconEl("forward"));
+  let openTarget: string | null = null;
+  keepFocus(openBtn);
+  openBtn.addEventListener("click", () => {
+    if (openTarget) opts.openWikilink(openTarget);
+  });
+
+  const step = (dir: 1 | -1) => (v: EditorView) => {
+    if (searchPanelOpen(v.state)) (dir > 0 ? findNext : findPrevious)(v);
+    else jumpHeading(v, dir);
+  };
+  const undoBtn = mkBtn("undo", "Undo", "mk-btn", (v) => void undo(v));
+  const redoBtn = mkBtn("redo", "Redo", "mk-btn", (v) => void redo(v));
+  const moreBtn = mkBtn("command", "Commands", "mk-btn mk-more", () =>
+    card.hidden ? openCard() : closeCard(),
+  );
+  moreBtn.setAttribute("aria-expanded", "false");
+  row.append(
+    mkBtn("search", "Find in this note", "mk-btn", (v) => void openSearchPanel(v)),
+    mkBtn("chevron-up", "Previous match or heading", "mk-btn", step(-1)),
+    mkBtn("chevron-down", "Next match or heading", "mk-btn", step(1)),
+    mkBtn("hide-keyboard", "Hide keyboard", "mk-btn", () =>
+      (document.activeElement as HTMLElement | null)?.blur(),
+    ),
+    undoBtn,
+    redoBtn,
+    moreBtn,
+  );
+
+  function openCard(): void {
+    card.hidden = false;
+    input.value = "";
+    listCommands();
+    moreBtn.classList.add("mk-on");
+    moreBtn.setAttribute("aria-expanded", "true");
   }
-  bar.appendChild(sheet);
+  function closeCard(): void {
+    card.hidden = true;
+    moreBtn.classList.remove("mk-on");
+    moreBtn.setAttribute("aria-expanded", "false");
+  }
 
-  const moreBtn = mkBtn("⌘", "More", "mk-more", () => {
-    sheet.hidden = !sheet.hidden;
-    moreBtn.classList.toggle("mk-on", !sheet.hidden);
-  });
-  row.appendChild(moreBtn);
-
-  // a tap anywhere outside the bar (back into the text, usually) dismisses
-  // the sheet without needing a second ⌘ tap
+  // a tap anywhere else (back into the text, usually) dismisses the card
   document.addEventListener("pointerdown", (e) => {
-    if (!sheet.hidden && !bar.contains(e.target as Node)) closeSheet();
+    if (!card.hidden && !bar.contains(e.target as Node)) closeCard();
   });
 
+  bar.append(openBtn, card, row);
   document.body.appendChild(bar);
 
+  // ----------------------------------------------------------- positioning
   const vv = window.visualViewport;
   const place = (): void => {
     if (!vv) return;
-    // gap = layout-viewport height not covered by the visual viewport = the
-    // keyboard's height; lift the bar by that much to ride its top edge
+    // the layout viewport's height not covered by the visual viewport is the
+    // keyboard; lift the bar by that much to ride its top edge
     const gap = window.innerHeight - vv.height - vv.offsetTop;
     bar.style.transform = `translateY(${-Math.max(0, gap)}px)`;
+    // the card fills what is left between the top bar and the pill
+    bar.style.setProperty("--mk-room", `${Math.round(vv.height)}px`);
   };
-
-  // track the keyboard every frame while visible: iOS animates the viewport
-  // without firing enough resize/scroll events to follow it reliably
   let raf = 0;
   const track = (): void => {
     place();
     raf = requestAnimationFrame(track);
   };
 
-  const updateOpen = (): void => {
+  const refresh = (): void => {
     const v = opts.activeView();
     openTarget = v ? wikilinkAt(v, v.state.selection.main.head) : null;
     openBtn.hidden = !openTarget;
+    undoBtn.disabled = !v || undoDepth(v.state) === 0;
+    redoBtn.disabled = !v || redoDepth(v.state) === 0;
   };
 
   const show = (): void => {
     if (!opts.enabled()) return;
     if (bar.hidden) {
       bar.hidden = false;
+      document.body.classList.add("keybar-on");
       cancelAnimationFrame(raf);
       track();
     }
-    updateOpen();
+    refresh();
   };
   const hide = (): void => {
     bar.hidden = true;
-    closeSheet();
+    document.body.classList.remove("keybar-on");
+    closeCard();
     cancelAnimationFrame(raf);
   };
 
+  const ours = (el: Element | null) => !!el?.closest(".cm-editor, #md-keybar");
   document.addEventListener("focusin", (e) => {
-    if ((e.target as HTMLElement)?.closest?.(".cm-editor")) show();
+    if (ours(e.target as Element)) show();
   });
   document.addEventListener("focusout", () => {
-    // let focus settle: a bar tap preventDefaults so focus stays in the
-    // editor, but a tap elsewhere (tree, another control) should dismiss
+    // let focus settle: moving between the text and the card isn't leaving
     setTimeout(() => {
-      if (!(document.activeElement as HTMLElement | null)?.closest?.(".cm-editor")) hide();
+      if (!ours(document.activeElement)) hide();
     }, 0);
   });
 
-  let selRaf = 0;
-  document.addEventListener("selectionchange", () => {
+  let pending = 0;
+  const soon = (): void => {
     if (bar.hidden) return;
-    cancelAnimationFrame(selRaf);
-    selRaf = requestAnimationFrame(updateOpen);
-  });
+    cancelAnimationFrame(pending);
+    pending = requestAnimationFrame(refresh);
+  };
+  document.addEventListener("selectionchange", soon);
+  document.addEventListener("input", soon);
+  bar.addEventListener("click", soon);
 }

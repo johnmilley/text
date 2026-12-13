@@ -29,6 +29,7 @@ import type {
 } from "../api";
 import * as dbx from "./client";
 import * as store from "./store";
+import { decode, encode, type Format, UTF8 } from "./encoding";
 import { loadConfigLocal, saveConfigLocal } from "./config";
 import { isMdName, parseNote } from "./notemeta";
 import { renderPreview, setSingleLineBreaks } from "./render";
@@ -85,6 +86,20 @@ const hasHiddenSegment = (rel: string): boolean =>
 
 /** path_lower → last seen rev+mtime, so autosaves skip a metadata roundtrip. */
 const revCache = new Map<string, { rev: string; mtime: number }>();
+
+/** path_lower → how the file is stored, so uploads put it back that way. */
+const formats = new Map<string, Format>();
+
+/** Encode `text` the way `path` is stored. Text that has outgrown its old
+ * encoding moves to UTF-8, and `convertedFrom` says what it was. */
+function encodeFor(path: string, text: string): { body: BodyInit; convertedFrom: string | null } {
+  const key = path.toLowerCase();
+  const format = formats.get(key) ?? UTF8;
+  const bytes = encode(text, format);
+  if (bytes) return { body: bytes as BodyInit, convertedFrom: null };
+  formats.set(key, { ...format, encoding: "UTF-8" });
+  return { body: encode(text, formats.get(key)!)! as BodyInit, convertedFrom: format.encoding };
+}
 
 interface CachedText {
   rev: string;
@@ -156,7 +171,9 @@ async function downloadStale(files: (dbx.FileMetadata & { ".tag": "file" })[]): 
     while (next < stale.length) {
       const f = stale[next++];
       const { resp, meta } = await dbx.download(f.path_lower);
-      remember(meta, await resp.text());
+      const { text, format } = decode(await resp.arrayBuffer());
+      formats.set(meta.path_lower, format);
+      remember(meta, text);
     }
   };
   await Promise.all(Array.from({ length: Math.min(6, stale.length) }, worker));
@@ -224,6 +241,7 @@ async function writeFile(
   expectedMtime: number | null,
 ): Promise<WriteResult> {
   const p = norm(path);
+  const { body, convertedFrom } = encodeFor(p, content);
   let mode: dbx.UploadMode;
   const known = revCache.get(p.toLowerCase());
   if (expectedMtime === null) {
@@ -235,19 +253,23 @@ async function writeFile(
     if (!isFileMeta(meta)) {
       mode = "add"; // deleted (or never existed) underneath us: (re)create
     } else if (dbx.mtimeOf(meta) !== expectedMtime) {
-      return { mtime: dbx.mtimeOf(meta), conflict: true };
+      return { mtime: dbx.mtimeOf(meta), conflict: true, converted_from: null };
     } else {
       mode = { ".tag": "update", update: meta.rev };
     }
   }
   try {
-    const done = await dbx.upload(p, content, mode);
+    const done = await dbx.upload(p, body, mode);
     remember(done, content);
-    return { mtime: dbx.mtimeOf(done), conflict: false };
+    return { mtime: dbx.mtimeOf(done), conflict: false, converted_from: convertedFrom };
   } catch (e) {
     if (e instanceof dbx.DropboxError && dbx.hasTag(e.error, "conflict")) {
       const now = await dbx.getMetadataOrNull(p);
-      return { mtime: isFileMeta(now) ? dbx.mtimeOf(now) : 0, conflict: true };
+      return {
+        mtime: isFileMeta(now) ? dbx.mtimeOf(now) : 0,
+        conflict: true,
+        converted_from: null,
+      };
     }
     throw e;
   }
@@ -383,12 +405,38 @@ export const dropboxBackend: Backend = {
   folderOrders,
   writeFile,
 
-  readFile: async (path) => {
+  readFile: async (path, encoding) => {
     const { resp, meta } = await dbx.download(norm(path));
-    const content = await resp.text();
+    const { text: content, format } = decode(await resp.arrayBuffer(), encoding);
+    formats.set(norm(path).toLowerCase(), format);
     remember(meta, content);
-    return { content, mtime: dbx.mtimeOf(meta) } satisfies FileContent;
+    return { content, mtime: dbx.mtimeOf(meta), ...format } satisfies FileContent;
   },
+
+  setFileFormat: async (path, encoding, eol) => {
+    const key = norm(path).toLowerCase();
+    const was = formats.get(key) ?? UTF8;
+    formats.set(key, {
+      encoding: encoding ?? was.encoding,
+      eol: (eol as Format["eol"] | null) ?? was.eol,
+    });
+  },
+
+  newDraft: async (name, root) => {
+    const dir = `${norm(root ?? "")}/drafts`;
+    const meta = await dbx.upload(`${dir}/${name}`, "", "add", true);
+    remember(meta, "");
+    return meta.path_display;
+  },
+
+  discardEmptyDraft: async (path) => {
+    const meta = await dbx.getMetadataOrNull(norm(path));
+    if (!isFileMeta(meta) || meta.size > 0) return;
+    await dropboxBackend.trashPath(path);
+  },
+
+  // Dropbox has no overwriting move; the save dialog never offers one here
+  moveFile: (from, to) => dropboxBackend.renamePath(from, to),
 
   readImage: async (path) => {
     const { resp, meta } = await dbx.download(norm(path));
@@ -432,6 +480,8 @@ export const dropboxBackend: Backend = {
       to_path: norm(to),
       autorename: false,
     });
+    const was = formats.get(norm(from).toLowerCase());
+    if (was) formats.set(norm(to).toLowerCase(), was);
     forget(norm(from).toLowerCase());
   },
 
@@ -473,7 +523,7 @@ export const dropboxBackend: Backend = {
   },
 
   writeTextFile: async (path, content) => {
-    remember(await dbx.upload(norm(path), content, "overwrite"), content);
+    remember(await dbx.upload(norm(path), encodeFor(norm(path), content).body, "overwrite"), content);
   },
 
   copyFile: async (src, dest) => {
@@ -554,7 +604,7 @@ export const dropboxBackend: Backend = {
     const rev = revsByTs.get(`${path}@${ts}`);
     if (!rev) throw new Error("that version is no longer listed");
     const { resp } = await dbx.download(`rev:${rev}`);
-    return resp.text();
+    return decode(await resp.arrayBuffer()).text;
   },
 
   findBacklinks: async (root, target) => {

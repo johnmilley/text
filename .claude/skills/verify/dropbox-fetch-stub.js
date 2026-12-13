@@ -6,10 +6,10 @@
 // Pair with page.setViewport({ isMobile: true, hasTouch: true }) so
 // (pointer: coarse) matches and the keybar mounts.
 (() => {
-  localStorage.setItem("pt.dropbox.manual_access_token", "sl.fake-token");
+  localStorage.setItem("text.dropbox.manual_access_token", "sl.fake-token");
   localStorage.setItem(
-    "pt.config",
-    JSON.stringify({ root: "/notes", recent_roots: ["/notes"], theme: "pt-dark" }),
+    "text.config",
+    JSON.stringify({ root: "/notes", recent_roots: ["/notes"], theme: "text-dark" }),
   );
 
   const FILES = {
@@ -17,6 +17,8 @@
       "# Welcome\n\nTyping on a phone should feel good. Plain text to format.\n\nA line with a [[other]] wikilink.\n",
     "/notes/other.md": "# Other\n\nbody text.\n",
   };
+
+  window.__files = FILES; // for scripts to inspect
 
   const fileMeta = (p) => ({
     ".tag": "file",
@@ -60,7 +62,7 @@
         headers: { "Dropbox-API-Result": JSON.stringify(fileMeta(argObj.path)) },
       });
     if (url.includes("files/upload")) {
-      if (typeof init.body === "string") FILES[argObj.path] = init.body;
+      FILES[argObj.path] = await new Response(init.body).text();
       return json(fileMeta(argObj.path));
     }
     if (url.includes("files/get_metadata")) return json(fileMeta(JSON.parse(init.body).path));

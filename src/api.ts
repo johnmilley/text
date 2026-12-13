@@ -11,11 +11,18 @@ export interface Entry {
 export interface FileContent {
   content: string;
   mtime: number;
+  /** what the file uses on disk ("UTF-8", "windows-1252", …); saves keep it */
+  encoding: string;
+  /** "LF", "CRLF", or "CR" */
+  eol: string;
 }
 
 export interface WriteResult {
   mtime: number;
   conflict: boolean;
+  /** the encoding the file had to leave for UTF-8, because the text now has
+   * characters it can't hold */
+  converted_from: string | null;
 }
 
 export interface Hit {
@@ -72,10 +79,10 @@ export interface Config {
   image_dir: string;
   sidebar_width: number;
   sidebar_right: boolean;
-  /** keep the file sidebar visible in zen / fullscreen mode */
-  zen_sidebar: boolean;
-  /** typewriter scrolling in zen mode */
-  zen_typewriter: boolean;
+  /** keep the file sidebar visible in writing mode */
+  writing_sidebar: boolean;
+  /** typewriter scrolling in writing mode */
+  writing_typewriter: boolean;
   /** where the typewriter line sits: "top" (upper third) or "center" */
   typewriter_anchor: string;
   /** underline misspelled words in the editor (browser/OS dictionary) */
@@ -86,10 +93,25 @@ export interface Config {
   status_bar: boolean;
   /** on desktop, preview replaces the editor pane instead of a side-by-side split */
   preview_replaces_editor: boolean;
+  /** file name endings (.md, .txt) in tabs, the title, and the tree */
+  show_extensions: boolean;
+  /** UI button size: 1 = compact, 2 = default */
+  button_scale: number;
+  /** names under the top-bar icons */
+  toolbar_labels: boolean;
+  /** see src/icons */
+  icon_pack: string;
+  /** desktop row of markdown buttons above the editor */
+  format_toolbar: boolean;
+  /** terminal app for "open in terminal"; "" = first one installed */
+  terminal: string;
+  /** PDF page size: "letter", "a4", or "" to go by region */
+  paper: string;
   toolbar_capture: boolean;
   toolbar_calendar: boolean;
   toolbar_corkboard: boolean;
   toolbar_scratchpad: boolean;
+  toolbar_terminal: boolean;
   toolbar_preview: boolean;
   /** display order of the capture/calendar/corkboard/scratchpad top-bar icons */
   toolbar_order: string[];
@@ -137,7 +159,17 @@ export interface Backend {
    * (see sortTree in main.ts). Call after listTree: the Dropbox adapter
    * discovers the files during that listing. */
   folderOrders(root: string): Promise<Record<string, string[]>>;
-  readFile(path: string): Promise<FileContent>;
+  /** `encoding` overrides the detected one ("reopen with encoding"). */
+  readFile(path: string, encoding?: string): Promise<FileContent>;
+  /** Change how `path` is written from the next save on. */
+  setFileFormat(path: string, encoding: string | null, eol: string | null): Promise<void>;
+  /** Start an empty file for writing that has no home yet; returns its path.
+   * Desktop keeps drafts beside the config, the web build in `drafts/`. */
+  newDraft(name: string, root: string | null): Promise<string>;
+  /** Remove `path` if it is a draft nothing was written in. */
+  discardEmptyDraft(path: string): Promise<void>;
+  /** Move to an exact path the user picked, replacing what is there. */
+  moveFile(from: string, to: string): Promise<void>;
   readImage(path: string): Promise<ImageContent>;
   writeFile(path: string, content: string, expectedMtime: number | null): Promise<WriteResult>;
   statMtime(path: string): Promise<number>;
@@ -192,7 +224,12 @@ export const setSingleLineBreaks = (v: boolean) => {
 const tauriBackend: Backend = {
   listTree: (root) => invoke<Entry[]>("list_tree", { root }),
   folderOrders: (root) => invoke<Record<string, string[]>>("folder_orders", { root }),
-  readFile: (path) => invoke<FileContent>("read_file", { path }),
+  readFile: (path, encoding) => invoke<FileContent>("read_file", { path, encoding }),
+  setFileFormat: (path, encoding, eol) =>
+    invoke<void>("set_file_format", { path, encoding, eol }),
+  newDraft: (name) => invoke<string>("new_draft", { name }),
+  discardEmptyDraft: (path) => invoke<void>("discard_empty_draft", { path }),
+  moveFile: (from, to) => invoke<void>("move_file", { from, to }),
   readImage: (path) => invoke<ImageContent>("read_image", { path }),
   writeFile: (path, content, expectedMtime) =>
     invoke<WriteResult>("write_file", { path, content, expectedMtime }),
@@ -249,7 +286,12 @@ const backend: Backend = isTauri ? tauriBackend : webBackend;
 
 export const listTree = (root: string) => backend.listTree(root);
 export const folderOrders = (root: string) => backend.folderOrders(root);
-export const readFile = (path: string) => backend.readFile(path);
+export const readFile = (path: string, encoding?: string) => backend.readFile(path, encoding);
+export const setFileFormat = (path: string, encoding: string | null, eol: string | null) =>
+  backend.setFileFormat(path, encoding, eol);
+export const newDraft = (name: string, root: string | null) => backend.newDraft(name, root);
+export const discardEmptyDraft = (path: string) => backend.discardEmptyDraft(path);
+export const moveFile = (from: string, to: string) => backend.moveFile(from, to);
 export const readImage = (path: string) => backend.readImage(path);
 export const writeFile = (path: string, content: string, expectedMtime: number | null) =>
   backend.writeFile(path, content, expectedMtime);
@@ -296,6 +338,14 @@ export const compileLatex = (path: string): Promise<LatexResult> =>
   isTauri
     ? invoke<LatexResult>("compile_latex", { path })
     : Promise.reject(new Error("LaTeX compiling needs the desktop app"));
+
+/** Desktop-only: open the user's terminal app in `dir`. */
+export const openTerminal = (dir: string, terminal: string) =>
+  invoke<void>("open_terminal", { dir, terminal });
+
+/** Linux desktop only: lay `html` out straight into a PDF file. */
+export const exportPdf = (html: string, dest: string, paper: string) =>
+  invoke<void>("export_pdf", { html, dest, paper });
 
 /** Desktop-only: the clipboard's image as base64 PNG, or null when the
  * clipboard holds no image. WebKitGTK's paste events don't reliably carry

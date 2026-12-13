@@ -44,6 +44,7 @@ img { max-width: 100%; height: auto; }
 .title-page { text-align: center; margin-top: 30%; }
 .title-page h1 { font-size: 2em; margin: 0 0 1em; }
 .title-page .by { text-indent: 0; text-align: center; font-size: 1.1em; }
+.page-break { break-after: page; page-break-after: always; }
 .footnotes { margin-top: 2em; font-size: 0.85em; }
 .footnotes p { text-indent: 0; }
 `;

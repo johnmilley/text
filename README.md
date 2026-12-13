@@ -1,7 +1,7 @@
-# pt
+# text
 
-A markdown editor that points at a folder of plain files and gets out of the
-way. Desktop app (Tauri 2: Rust backend, CodeMirror 6 frontend, no framework)
+A plain text and markdown editor that opens one file or a whole folder and
+gets out of the way. Desktop app (Tauri 2: Rust backend, CodeMirror 6 frontend, no framework)
 and a web/PWA build of the same frontend backed by Dropbox.
 
 **This app — and this README — were written by an LLM.** If you're new to
@@ -16,16 +16,17 @@ ran the builds, and fixed its own bugs, with a human directing and reviewing.
 **Desktop** — grab an installer from
 [Releases](https://github.com/johnmilley/text/releases):
 `.rpm` / `.deb` / `.AppImage` (Linux), `.dmg` (macOS), `.msi` (Windows).
-On first run, point it at a folder — your notes are ordinary `.md` files in
-ordinary directories, nothing is imported or locked in. On macOS, `Cmd`
+Start writing, open a file, or point it at a folder — your notes are ordinary
+`.md` files in ordinary directories, nothing is imported or locked in.
+Upgrading from `pt` (its name up to 0.3) brings your settings along. On macOS, `Cmd`
 plays the `Ctrl` role in every shortcut.
 
 **Web / phone** — <https://johnmilley.github.io/text/> is the same editor in
 a browser, storing notes in your Dropbox (OAuth, static files, no server —
 threat model in [docs/SECURITY.md](docs/SECURITY.md)). Add it to your home
 screen for an installable PWA with a quick-capture shortcut; phones get a
-single-pane layout with an edit/preview toggle and a markdown key row above
-the on-screen keyboard.
+single-pane layout with an edit/preview toggle and a key bar above the
+on-screen keyboard (find, undo, and a ⌘ menu of formatting and commands).
 
 **From source** — Rust + Node, plus on Linux the Tauri system libraries
 (Fedora: `webkit2gtk4.1-devel openssl-devel libappindicator-gtk3-devel
@@ -37,12 +38,28 @@ npm run tauri dev      # run
 npm run tauri build    # installers land in src-tauri/target/release/bundle/
 ```
 
-From a terminal: `pt` reopens the last session, `pt notes.md` opens (or
-creates) that file, `pt ~/dir` opens that folder. On Wayland the binary
+From a terminal: `text` reopens the last session, `text notes.md` opens (or
+creates) that file by itself, `text ~/dir` opens that folder. On Wayland the binary
 disables WebKitGTK's DMA-BUF renderer (crashes on some compositor/driver
 combos); `WEBKIT_DISABLE_DMABUF_RENDERER=0` overrides.
 
 ## Features
+
+- **Writing mode** — `Alt+Z`, F11, or the feather: fullscreen, centered, just
+  the words.
+- **One file or a folder** — a file opened on its own shows nothing about
+  folders. `Alt+N` starts a draft with no name and no dialog, saved from the
+  first keystroke; `Shift+Alt+S` gives it a home later.
+- **Any plain text** — encodings are detected (UTF-8, UTF-16, Windows and ISO
+  code pages, Shift_JIS, EUC, Big5, GB18030) and kept on save, as are line
+  endings. The status bar shows both and changes them.
+- **Code** — syntax highlighting for 100+ languages, line numbers, bracket
+  matching, the file's own indentation. ``Ctrl+` `` opens a terminal panel;
+  ``Ctrl+Shift+` `` or a right-click opens your own terminal app there.
+- **PDF** — `Ctrl+Alt+P` exports the open note. `Ctrl+Alt+Enter` adds a page
+  break you can see in the editor and the preview. Linux writes the file
+  directly; elsewhere it goes through the print dialog.
+- **Footnotes** — `Ctrl+Alt+F` adds the next number and its entry at the end.
 
 - **Editing** — GFM markdown with live styling: tables (Tab/Enter navigate
   cells and auto-format the pipes), clickable task lists, foldable headings,
@@ -79,7 +96,7 @@ combos); `WEBKIT_DISABLE_DMABUF_RENDERER=0` overrides.
   [docs/DATAVIEW.md](docs/DATAVIEW.md).
 - **Export** — `Ctrl+Shift+S` turns the folder (or one note) into a
   textbook-style document: standalone HTML with the folder tree as a table
-  of contents, or PDF via the print dialog. Wikilinks, embeds, and Mermaid
+  of contents, or one PDF. Wikilinks, embeds, and Mermaid
   diagrams survive the trip ([docs/EXPORT_STYLE.md](docs/EXPORT_STYLE.md)).
 - **Manuscript compile** — `Ctrl+Alt+B` (or right-click a folder →
   *compile manuscript…*) turns a book folder into a Word file in standard
@@ -103,7 +120,7 @@ combos); `WEBKIT_DISABLE_DMABUF_RENDERER=0` overrides.
   reload clean buffers silently, and a file edited both on disk and in the
   editor prompts keep-mine/take-theirs. Dropbox `(conflicted copy)` files
   are flagged in the tree. Autosave ~1s after you stop typing.
-- **Themes** — 30+ built-in, one TOML file each in `~/.config/pt/themes/`;
+- **Themes** — 30+ built-in, one TOML file each in `~/.config/text/themes/`;
   copy one and edit it, or add a `.css` beside it for anything the tokens
   miss ([docs/THEMES.md](docs/THEMES.md)). A dozen curated editor fonts
   (all SIL OFL) ship inside the app.
@@ -115,8 +132,8 @@ combos); `WEBKIT_DISABLE_DMABUF_RENDERER=0` overrides.
 ## Configuration
 
 `Ctrl+,` opens settings: theme and font with live preview, sizes, margins,
-line width, live preview, status bar, vim mode, daily/image folders, and every
-shortcut (click a binding, press new keys). It persists to `~/.config/pt/config.toml`,
+line width, button size, icon pack, format toolbar, live preview, status bar,
+vim mode, daily/image folders, and every shortcut (click a binding, press new keys). It persists to `~/.config/text/config.toml`,
 which stays hand-editable and documents every field in its comment header.
 
 ## Shortcuts
@@ -130,6 +147,7 @@ settings or `[keys]` in config.toml.
 | `Ctrl+Shift+P` | command palette |
 | `Alt+G` | outline — jump to a heading |
 | `Ctrl+N` | new note |
+| `Alt+N` / `Shift+Alt+S` | quick draft / save as |
 | `Ctrl+Shift+J` | quick capture into today's daily note |
 | `Ctrl+Shift+C` | calendar |
 | `Ctrl+S` | save now (autosave runs anyway) |
@@ -142,13 +160,17 @@ settings or `[keys]` in config.toml.
 | `Ctrl+B` / `Ctrl+I` / `Ctrl+Shift+X` | bold / italic / strikethrough |
 | `Ctrl+1` … `Ctrl+6` | heading level (again clears it) |
 | `Ctrl+K` | markdown link from the selection |
+| `Ctrl+Alt+F` | footnote |
+| `Ctrl+Alt+Enter` | page break |
+| `Ctrl+Alt+P` | export the note as a PDF |
+| ``Ctrl+` `` / ``Ctrl+Shift+` `` | terminal panel / your terminal app |
 | `Ctrl+Enter` or `Ctrl+Click` | follow `[[wikilink]]` (creates if missing) |
 | `Ctrl+[` / `Ctrl+]` (also `Alt+←` / `Alt+→`) | back / forward through opened files (per tab) |
 | `Ctrl+T` / `Ctrl+W` | new / close tab (middle-click a file opens a tab) |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | next / previous tab |
 | `Ctrl+Shift+N` / `Ctrl+Alt+N` | new folder / new window |
 | `Ctrl+Shift+\` | split editor (vertical → horizontal → off) — the split has its own tabs; drag a tab onto it or right-click → "move to split pane" |
-| `Alt+Z` or `F11` | zen mode: fullscreen, centered column, typewriter scroll |
+| `Alt+Z` or `F11` | writing mode: fullscreen, centered column, typewriter scroll |
 | `Ctrl+E` | focus the file tree |
 | `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | editor font size (`+Shift` for UI font; `0` resets) |
 | `Ctrl+Shift+T` / `Ctrl+Shift+E` | theme / editor font picker (live preview) |
@@ -161,15 +183,17 @@ settings or `[keys]` in config.toml.
 
 ```
 src-tauri/src/     Rust backend: files.rs (atomic writes, conflicts),
+                   encoding.rs, terminal.rs, pdf.rs, migrate.rs (from pt),
                    search.rs (cached grep), history.rs (version snapshots),
                    watch.rs, windows.rs, themes.rs, config.rs,
                    render.rs (markdown → HTML)
 src/               frontend (vanilla TS): main.ts (app shell), editor.ts
                    (CodeMirror 6), tables.ts, settings.ts, mdstyle.ts
                    (syntax styling), livepreview.ts (syntax hiding),
-                   pdf.ts, theme.ts, dropbox/ (web backend)
+                   mdactions.ts (formatting commands), mdkeybar.ts (phone
+                   key bar), terminal.ts, icons/, pdf.ts, theme.ts, dropbox/ (web backend)
 src/mods/          the extension system + reference mods
                    (ssg, dataview, daily, toc) — see MOD_API.md
 ```
 
-MIT licensed.
+MIT licensed. Icon packs: [THIRD_PARTY_ICONS.md](THIRD_PARTY_ICONS.md).

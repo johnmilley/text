@@ -24,7 +24,7 @@ pub fn is_text_file(path: &Path) -> bool {
                 return true;
             }
             // not a curated text type and not media we view separately:
-            // fall back to sniffing the bytes so any UTF-8 text file opens.
+            // fall back to sniffing the bytes so any text file opens.
             if is_image_file(path) || is_audio_file(path) || is_video_file(path) || is_pdf_file(path)
             {
                 return false;
@@ -42,9 +42,9 @@ pub fn is_text_file(path: &Path) -> bool {
 static SNIFF_CACHE: LazyLock<Mutex<HashMap<PathBuf, (u64, u64, bool)>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
-/// Peek at a file's first bytes to decide whether it's UTF-8 text: a NUL byte
-/// (or invalid UTF-8) means binary. Keeps unknown-extension binaries out of the
-/// tree while letting any real text file through.
+/// Peek at a file's first bytes to decide whether it's text in any encoding we
+/// can read. Keeps unknown-extension binaries out of the tree while letting any
+/// real text file through.
 fn looks_like_text(path: &Path) -> bool {
     let Ok(meta) = fs::metadata(path) else {
         return false;
@@ -72,15 +72,7 @@ fn sniff_text(path: &Path) -> bool {
     let Ok(n) = file.read(&mut buf) else {
         return false;
     };
-    let chunk = &buf[..n];
-    if chunk.contains(&0) {
-        return false; // NUL byte ⇒ binary
-    }
-    match std::str::from_utf8(chunk) {
-        Ok(_) => true,
-        // tolerate a multibyte char sliced off at the 8 KiB boundary
-        Err(e) => e.error_len().is_none() && e.valid_up_to() > 0,
-    }
+    crate::encoding::looks_like_text(&buf[..n])
 }
 
 /// Image formats the viewer can display. Shown in the tree but never
@@ -247,15 +239,46 @@ pub fn mtime_of(path: &Path) -> Result<u64, String> {
 pub struct FileContent {
     pub content: String,
     pub mtime: u64,
+    /// what the file uses on disk ("UTF-8", "windows-1252", …) and its line
+    /// endings ("LF" / "CRLF" / "CR"); saves keep both
+    pub encoding: String,
+    pub eol: &'static str,
 }
 
+/// Read any text file. `encoding` overrides the detected one ("reopen with
+/// encoding").
 #[tauri::command]
-pub fn read_file(path: String) -> Result<FileContent, String> {
+pub fn read_file(path: String, encoding: Option<String>) -> Result<FileContent, String> {
     let p = Path::new(&path);
-    let bytes = fs::read(p).map_err(|e| e.to_string())?;
-    let content = String::from_utf8(bytes)
-        .map_err(|_| format!("{} is not valid UTF-8 text", p.display()))?;
-    Ok(FileContent { content, mtime: mtime_of(p)? })
+    let bytes = fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?;
+    let (content, format) = crate::encoding::decode(&bytes, encoding.as_deref())
+        .map_err(|e| format!("{} {e}", p.display()))?;
+    crate::encoding::remember(p, format);
+    Ok(FileContent {
+        content,
+        mtime: mtime_of(p)?,
+        encoding: format.label(),
+        eol: format.eol.label(),
+    })
+}
+
+/// Change how `path` will be written from the next save on.
+#[tauri::command]
+pub fn set_file_format(
+    path: String,
+    encoding: Option<String>,
+    eol: Option<String>,
+) -> Result<(), String> {
+    let p = Path::new(&path);
+    let mut format = crate::encoding::format_for(p);
+    if let Some(label) = encoding {
+        format = format.with_label(&label)?;
+    }
+    if let Some(label) = eol {
+        format.eol = crate::encoding::Eol::from_label(&label).ok_or("unknown line ending")?;
+    }
+    crate::encoding::remember(p, format);
+    Ok(())
 }
 
 #[derive(Serialize)]
@@ -279,6 +302,9 @@ pub fn read_image(path: String) -> Result<ImageContent, String> {
 pub struct WriteResult {
     pub mtime: u64,
     pub conflict: bool,
+    /// the file had to move to UTF-8: the text now has characters its old
+    /// encoding (named here) cannot hold
+    pub converted_from: Option<String>,
 }
 
 /// Atomic save: write to a temp file in the same directory, then rename over
@@ -293,20 +319,35 @@ pub fn write_file(
     let p = PathBuf::from(&path);
     if let (Some(expected), Ok(on_disk)) = (expected_mtime, mtime_of(&p)) {
         if on_disk != expected {
-            return Ok(WriteResult { mtime: on_disk, conflict: true });
+            return Ok(WriteResult { mtime: on_disk, conflict: true, converted_from: None });
         }
     }
-    let dir = p.parent().ok_or("path has no parent directory")?;
+    // write through a symlink (a dotfile in a repo, say) instead of replacing it
+    let target = fs::canonicalize(&p).unwrap_or_else(|_| p.clone());
+    let dir = target.parent().ok_or("path has no parent directory")?;
     let tmp = dir.join(format!(
         ".{}.text-tmp",
-        p.file_name().map(|n| n.to_string_lossy()).unwrap_or_default()
+        target.file_name().map(|n| n.to_string_lossy()).unwrap_or_default()
     ));
-    fs::write(&tmp, content.as_bytes()).map_err(|e| e.to_string())?;
-    fs::rename(&tmp, &p).map_err(|e| {
+    let mut format = crate::encoding::format_for(&p);
+    let mut converted_from = None;
+    let bytes = crate::encoding::encode(&content, &format).unwrap_or_else(|| {
+        converted_from = Some(format.label());
+        format.encoding = encoding_rs::UTF_8;
+        crate::encoding::encode(&content, &format).expect("UTF-8 holds any text")
+    });
+    fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
+    // the rename would otherwise replace the target's permissions (a script's
+    // executable bit, a private file's 0600) with a new file's defaults
+    if let Ok(meta) = fs::metadata(&p) {
+        let _ = fs::set_permissions(&tmp, meta.permissions());
+    }
+    fs::rename(&tmp, &target).map_err(|e| {
         let _ = fs::remove_file(&tmp);
         e.to_string()
     })?;
-    Ok(WriteResult { mtime: mtime_of(&p)?, conflict: false })
+    crate::encoding::remember(&p, format);
+    Ok(WriteResult { mtime: mtime_of(&p)?, conflict: false, converted_from })
 }
 
 #[tauri::command]
@@ -324,6 +365,45 @@ pub fn create_file(path: String) -> Result<(), String> {
         fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
     fs::write(p, b"").map_err(|e| e.to_string())
+}
+
+// Drafts: writing that has no home yet. A draft is a real file from its first
+// keystroke (so autosave, history, and crashes are all non-events), kept beside
+// the config until "save as" moves it somewhere.
+
+fn drafts_dir() -> Result<PathBuf, String> {
+    Ok(crate::themes::config_dir()?.join("drafts"))
+}
+
+/// Start an empty draft named `name` ("draft 2026-12-13.md"); returns its path.
+#[tauri::command]
+pub fn new_draft(name: String) -> Result<String, String> {
+    let dir = drafts_dir()?;
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let path = dedup_path(&dir, &name);
+    fs::write(&path, b"").map_err(|e| e.to_string())?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
+/// Remove `path` if it is a draft nothing was ever written in.
+#[tauri::command]
+pub fn discard_empty_draft(path: String) -> Result<(), String> {
+    let p = Path::new(&path);
+    if p.parent() == Some(drafts_dir()?.as_path()) && fs::metadata(p).is_ok_and(|m| m.len() == 0) {
+        fs::remove_file(p).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// Move a file to where a save dialog pointed. The dialog has already asked
+/// about replacing anything there, and it may be on another filesystem.
+#[tauri::command]
+pub fn move_file(from: String, to: String) -> Result<(), String> {
+    if from == to || fs::rename(&from, &to).is_ok() {
+        return Ok(());
+    }
+    fs::copy(&from, &to).map_err(|e| format!("{to}: {e}"))?;
+    fs::remove_file(&from).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -523,6 +603,29 @@ mod tests {
         let p = tmp("pic.png", b"not really a png");
         assert!(!is_text_file(&p));
         assert!(is_image_file(&p));
+        fs::remove_file(&p).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn saving_keeps_encoding_endings_and_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let p = tmp("legacy.sh", b"echo caf\xe9 d\xe9j\xe0 vu\r\n");
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+        let path = p.to_string_lossy().into_owned();
+        let file = read_file(path.clone(), None).unwrap();
+        assert_eq!((file.encoding.as_str(), file.eol), ("windows-1252", "CRLF"));
+
+        let edited = format!("{}ls\n", file.content);
+        let saved = write_file(path.clone(), edited.clone(), Some(file.mtime)).unwrap();
+        assert!(!saved.conflict && saved.converted_from.is_none());
+        assert_eq!(fs::read(&p).unwrap(), b"echo caf\xe9 d\xe9j\xe0 vu\r\nls\r\n");
+        assert_eq!(fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o755);
+
+        // a character windows-1252 lacks moves the file to UTF-8, and says so
+        let saved = write_file(path, edited + "猫\n", None).unwrap();
+        assert_eq!(saved.converted_from.as_deref(), Some("windows-1252"));
+        assert!(String::from_utf8(fs::read(&p).unwrap()).unwrap().ends_with("ls\r\n猫\r\n"));
         fs::remove_file(&p).ok();
     }
 

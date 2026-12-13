@@ -19,10 +19,10 @@ pub struct WindowInit {
 
 static NEXT_WINDOW: AtomicUsize = AtomicUsize::new(1);
 
-/// Terminal launches: `pt <file>` opens the current folder with that file
-/// in the editor (creating it if new); `pt <dir>` opens that folder with
-/// the default display. Returns the main window's init params, or None for
-/// a plain `pt`.
+/// Launches with an argument: `text <file>` (or "open with" in a file manager)
+/// opens just that file, creating it if new, with no folder involved;
+/// `text <dir>` opens the folder. Returns the main window's init params, or
+/// None for a plain `text`, which restores the last session.
 pub fn cli_params() -> Option<WindowInit> {
     let arg = std::env::args().nth(1)?;
     if arg.starts_with('-') {
@@ -34,13 +34,13 @@ pub fn cli_params() -> Option<WindowInit> {
     if path.is_dir() {
         Some(WindowInit { root: clean(&path), file: None })
     } else {
-        // file may not exist yet (`pt newnote.md`) — resolve via its parent
+        // file may not exist yet (`text newnote.md`) — resolve via its parent
         let file = path
             .parent()
             .and_then(|d| d.canonicalize().ok())
             .zip(path.file_name())
             .map(|(dir, name)| dir.join(name).to_string_lossy().into_owned());
-        Some(WindowInit { root: clean(&cwd), file })
+        Some(WindowInit { root: None, file })
     }
 }
 
@@ -63,7 +63,7 @@ pub async fn open_window(
     // mirrors the main window's config in tauri.conf.json (and the macOS
     // overrides in tauri.macos.conf.json: native overlay title bar there)
     let builder = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App("index.html".into()))
-        .title("pt")
+        .title("text")
         .inner_size(1100.0, 760.0)
         .min_inner_size(480.0, 320.0);
     #[cfg(target_os = "macos")]

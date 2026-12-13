@@ -10,6 +10,7 @@
  */
 
 import type { Mod, TextAPI } from "../types";
+import { exportNotePdf } from "./pdf";
 import { openPublishDialog } from "./ui";
 
 export const ssgMod: Mod = {
@@ -24,6 +25,28 @@ export const ssgMod: Mod = {
       const root = app.currentRoot();
       if (root) openPublishDialog(app, root, file);
     };
+
+    const isNote = (path: string) => /\.(md|markdown|mdown|txt)$/i.test(path);
+    const exportPdf = async (path: string | null) => {
+      if (!path || !isNote(path)) return;
+      try {
+        await exportNotePdf(app, path);
+      } catch (err) {
+        await app.ui.confirm(`could not export the PDF: ${err}`);
+      }
+    };
+    app.registerCommand({
+      id: "export_pdf",
+      title: "export this note as a PDF",
+      combo: "ctrl+alt+p",
+      run: () => void exportPdf(app.editor.currentNote()),
+    });
+    app.addContextMenuItem({
+      label: "export as PDF…",
+      scope: ["file"],
+      when: (target) => isNote(target.path),
+      run: (target) => void exportPdf(target.path),
+    });
 
     // Ctrl+Shift+S (rebindable in config.toml [keys] under "publish")
     app.registerCommand({
@@ -46,6 +69,12 @@ export const ssgMod: Mod = {
 
     // no toolbar button: publish is an occasional action, so it lives in the
     // right-click menu, the shortcut, and settings → help — not the file bar
+    app.addHelpItem({
+      label: "export as PDF",
+      button: "export…",
+      hint: "the open note as a PDF — also on any note's right-click, or Ctrl+Alt+P",
+      run: () => void exportPdf(app.editor.currentNote()),
+    });
     app.addHelpItem({
       label: "publish",
       button: "publish…",

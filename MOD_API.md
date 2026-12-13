@@ -1,6 +1,6 @@
-# Modding `pt`
+# Modding `text`
 
-`pt` can be extended with **mods**: small TypeScript modules that add
+`text` can be extended with **mods**: small TypeScript modules that add
 features through a stable, typed API (`TextAPI`) without touching the editor's
 internals. A mod registers commands, right-click menu items, toolbar buttons,
 and startup hooks, and reaches the filesystem / renderer / network through host
@@ -142,10 +142,13 @@ Summary:
 | `editor.currentNote()` | Path of the note in the focused editor pane, or `null` when media or nothing is open there. |
 | `editor.insertAtCursor(text)` | Insert text at the cursor of the focused editor pane. |
 | `http(input, init?)` | `window.fetch`, for network access (e.g. the GitHub API). |
+| `render.resolveImage(target, fromNote)` | An image target as written in a note → `data:` URL, or `null`. |
+| `render.paper()` | PDF page size in effect: `"letter"` or `"a4"`. |
 | `ui.info(build)` | Open a modal; `build(box)` fills it. |
 | `ui.confirm(message, okLabel?)` | Yes/no modal → boolean. |
 | `ui.prompt(label, initial?)` | Single-line prompt → string or `null`. |
 | `ui.close()` | Close the modal opened via info/confirm/prompt. |
+| `ui.savePdf(html, name, { near?, paper? })` | Self-contained HTML → PDF: a save dialog on Linux, the print dialog elsewhere. Resolves to what happened, or `null` if cancelled. |
 | `ui.download(name, bytes, mime)` | Hand the user a generated file as a browser download (the web/PWA way to "save"). |
 | `system.compileLatex(path)` | Desktop-only: compile a `.tex` file with the system's `pdflatex` (run twice, so cross-references resolve). Resolves `{ ok, pdfPath, log }`; rejects on the web build. |
 
@@ -234,6 +237,7 @@ capability, not the feature) and surface it on `TextAPI`.
 | File | Responsibility |
 | --- | --- |
 | `ssg/index.ts` | The `Mod`: registers the command, context item, and toolbar button. |
+| `ssg/pdf.ts` | One note → one PDF, and the document shell both PDF outputs share. |
 | `ssg/ui.ts` | The publish dialog (destination tabs + options). |
 | `ssg/site.ts` | Pure path bookkeeping: gather files, compute output names, resolve links. |
 | `ssg/render.ts` | Markdown → pages (resolving placeholders), nav, listings, asset bundling. |

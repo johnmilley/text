@@ -14,7 +14,7 @@ import {
   type Chapter,
   type Settings,
 } from "./model";
-import { buildMarkdown, buildPrintHtml, printHtml } from "./other";
+import { buildMarkdown, buildPrintHtml } from "./other";
 
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -289,8 +289,9 @@ export async function openCompileDialog(app: TextAPI, folder: string) {
             }
             return `data:${img.mime};base64,${btoa(bin)}`;
           };
-          printHtml(await buildPrintHtml(s, chs, html, dataUri));
-          say("opening the print dialog — choose “Save as PDF”");
+          const doc = await buildPrintHtml(s, chs, html, dataUri);
+          const done = await app.ui.savePdf(doc, `${s.title}.pdf`, { near: folder, paper: s.paper });
+          say(done ?? "cancelled");
         }
       } catch (e) {
         say(String(e instanceof Error ? e.message : e), true);

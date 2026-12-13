@@ -58,7 +58,7 @@ fn read_cached(path: &Path, stamp: (u64, u64)) -> Option<String> {
             }
         }
     }
-    let text = fs::read_to_string(path).ok()?;
+    let text = crate::encoding::read_text(path)?;
     if let Ok(mut guard) = CACHE.lock() {
         let map = guard.get_or_insert_with(HashMap::new);
         if cache_bytes(map) + text.len() > MAX_CACHE_BYTES {

@@ -1,6 +1,7 @@
 import type { Config } from "./api";
 import type { HelpItemSpec } from "./mods/types";
 import { baseKey } from "./keys";
+import { drawIcons, ICON_PACKS } from "./icons";
 import { infoBox } from "./modal";
 
 /**
@@ -27,8 +28,12 @@ export interface SettingsHost {
   applyPreviewMode(): void;
   /** show/hide the optional top-bar icons (capture, calendar, preview toggle) */
   applyToolbar(): void;
-  /** re-apply zen-mode state when its settings change */
-  applyZen(): void;
+  /** re-apply writing-mode state when its settings change */
+  applyWriting(): void;
+  /** button size, labels, icon pack, file extensions, format toolbar */
+  applyChrome(): void;
+  /** false on the web, which has no terminal to offer */
+  desktop: boolean;
   /** open the bundled markdown reference note */
   openDemo(): void;
   /** shown at the bottom of the help tab */
@@ -63,7 +68,7 @@ const el = <K extends keyof HTMLElementTagNameMap>(
 const TABS = [
   { id: "appearance", label: "appearance" },
   { id: "editing", label: "editing" },
-  { id: "zen", label: "zen mode" },
+  { id: "writing", label: "writing mode" },
   { id: "files", label: "files" },
   { id: "shortcuts", label: "shortcuts" },
   { id: "help", label: "help" },
@@ -119,6 +124,27 @@ export function openSettings(host: SettingsHost) {
     fontBtn.addEventListener("click", host.pickFont);
     row("editor font", fontBtn);
 
+    const select = (
+      get: () => string,
+      set: (v: string) => void,
+      options: [string, string][],
+      apply: () => void,
+    ) => {
+      const sel = el("select", "set-select") as HTMLSelectElement;
+      for (const [value, label] of options) {
+        const opt = el("option", undefined, label) as HTMLOptionElement;
+        opt.value = value;
+        sel.appendChild(opt);
+      }
+      sel.value = get();
+      sel.addEventListener("change", () => {
+        set(sel.value);
+        apply();
+        host.save();
+      });
+      return sel;
+    };
+
     const stepper = (
       get: () => number,
       set: (n: number) => void,
@@ -137,6 +163,8 @@ export function openSettings(host: SettingsHost) {
         apply();
         host.save();
       };
+      minus.setAttribute("aria-label", "less");
+      plus.setAttribute("aria-label", "more");
       minus.addEventListener("click", () => bump(-step));
       plus.addEventListener("click", () => bump(step));
       wrap.append(minus, value, plus);
@@ -244,11 +272,66 @@ export function openSettings(host: SettingsHost) {
       "toggling preview (Ctrl+Shift+M) swaps the editor out instead of splitting beside it — same as on phones",
     );
 
-    // ------------------------------------------------------------ top bar
-    section("top bar");
+    row(
+      "show file extensions",
+      checkbox(
+        () => host.config.show_extensions,
+        (v) => (host.config.show_extensions = v),
+        host.applyChrome,
+      ),
+      "note.md instead of note — off leaves the icons to tell types apart",
+    );
 
-    // capture/calendar/corkboard: shown/hidden individually, and reorderable
-    // — up/down instead of drag-and-drop, since there are only three of them
+    // ------------------------------------------------------------ top bar
+    section("buttons and top bar");
+
+    // phones keep one thumb-sized set of buttons (styles.css)
+    const phone = matchMedia("(max-width: 700px)").matches && document.body.classList.contains("web");
+    if (!phone) {
+      row(
+        "button size",
+        stepper(
+          () => host.config.button_scale,
+          (n) => (host.config.button_scale = n),
+          1,
+          4,
+          host.applyChrome,
+          0.25,
+        ),
+        "2 is the default, 1 is compact — Alt+Z puts them all away while you write",
+      );
+    }
+    row(
+      "names under icons",
+      checkbox(
+        () => host.config.toolbar_labels,
+        (v) => (host.config.toolbar_labels = v),
+        host.applyChrome,
+      ),
+    );
+    row(
+      "icons",
+      select(
+        () => host.config.icon_pack,
+        (v) => (host.config.icon_pack = v),
+        ICON_PACKS.map((p) => [p.id, p.label]),
+        host.applyChrome,
+      ),
+    );
+    if (!matchMedia("(max-width: 700px)").matches) {
+      row(
+        "format toolbar",
+        checkbox(
+          () => host.config.format_toolbar,
+          (v) => (host.config.format_toolbar = v),
+          host.applyChrome,
+        ),
+        "a row of markdown buttons above the editor: headings, lists, footnotes, page breaks…",
+      );
+    }
+
+    // shown/hidden individually, and reorderable — up/down instead of
+    // drag-and-drop, since there are only a few of them
     const TOOLBAR_ICONS: { id: string; label: string; get: () => boolean; set: (v: boolean) => void }[] = [
       {
         id: "capture",
@@ -274,6 +357,16 @@ export function openSettings(host: SettingsHost) {
         get: () => host.config.toolbar_scratchpad,
         set: (v) => (host.config.toolbar_scratchpad = v),
       },
+      ...(host.desktop
+        ? [
+            {
+              id: "terminal",
+              label: "terminal icon",
+              get: () => host.config.toolbar_terminal,
+              set: (v: boolean) => (host.config.toolbar_terminal = v),
+            },
+          ]
+        : []),
     ];
     const knownIds = TOOLBAR_ICONS.map((i) => i.id);
     host.config.toolbar_order = (host.config.toolbar_order ?? []).filter((id) => knownIds.includes(id));
@@ -353,47 +446,26 @@ export function openSettings(host: SettingsHost) {
       "underline misspelled words using the browser/OS dictionary",
     );
 
-    // ------------------------------------------------------------- zen mode
-    body = panes.get("zen")!;
-
-    const select = (
-      get: () => string,
-      set: (v: string) => void,
-      options: [string, string][],
-      apply: () => void,
-    ) => {
-      const sel = el("select", "set-select") as HTMLSelectElement;
-      for (const [value, label] of options) {
-        const opt = el("option", undefined, label) as HTMLOptionElement;
-        opt.value = value;
-        sel.appendChild(opt);
-      }
-      sel.value = get();
-      sel.addEventListener("change", () => {
-        set(sel.value);
-        apply();
-        host.save();
-      });
-      return sel;
-    };
+    // --------------------------------------------------------- writing mode
+    body = panes.get("writing")!;
 
     row(
-      "keep sidebar in zen",
+      "keep the sidebar",
       checkbox(
-        () => host.config.zen_sidebar,
-        (v) => (host.config.zen_sidebar = v),
-        host.applyZen,
+        () => host.config.writing_sidebar,
+        (v) => (host.config.writing_sidebar = v),
+        host.applyWriting,
       ),
-      "show the file tree in fullscreen / zen instead of hiding it",
+      "show the file tree in writing mode instead of hiding it",
     );
     row(
       "typewriter scrolling",
       checkbox(
-        () => host.config.zen_typewriter,
-        (v) => (host.config.zen_typewriter = v),
-        host.applyZen,
+        () => host.config.writing_typewriter,
+        (v) => (host.config.writing_typewriter = v),
+        host.applyWriting,
       ),
-      "in zen, hold the cursor line at a fixed spot as you type",
+      "hold the cursor line at a fixed spot as you type",
     );
     row(
       "cursor position",
@@ -404,7 +476,7 @@ export function openSettings(host: SettingsHost) {
           ["top", "upper third"],
           ["center", "middle"],
         ],
-        host.applyZen,
+        host.applyWriting,
       ),
       "where the typewriter line rests",
     );
@@ -433,6 +505,27 @@ export function openSettings(host: SettingsHost) {
       textInput(() => host.config.image_dir, (v) => (host.config.image_dir = v), "(folder root)"),
       "where dropped/pasted images land",
     );
+
+    row(
+      "PDF page size",
+      select(
+        () => host.config.paper,
+        (v) => (host.config.paper = v),
+        [
+          ["", "by region"],
+          ["letter", "letter"],
+          ["a4", "A4"],
+        ],
+        () => {},
+      ),
+    );
+    if (host.desktop) {
+      row(
+        "terminal app",
+        textInput(() => host.config.terminal, (v) => (host.config.terminal = v), "first one found"),
+        "for “open in terminal”: kitty, foot, alacritty, konsole…",
+      );
+    }
 
     // ----------------------------------------------------------- shortcuts
     body = panes.get("shortcuts")!;
@@ -530,7 +623,7 @@ export function openSettings(host: SettingsHost) {
     for (const item of host.helpItems) {
       helpRow(item.label, item.button ?? "open", item.run, item.hint);
     }
-    body.appendChild(el("div", "set-hint settings-version", `pt v${host.appVersion}`));
+    body.appendChild(el("div", "set-hint settings-version", `text v${host.appVersion}`));
 
     // ---------------------------------------------------------------- file
     const foot = el("div", "settings-foot");
@@ -538,5 +631,6 @@ export function openSettings(host: SettingsHost) {
     openRaw.addEventListener("click", host.openConfigFile);
     foot.append(openRaw);
     box.appendChild(foot);
+    drawIcons(box);
   });
 }

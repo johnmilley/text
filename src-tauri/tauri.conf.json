@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "pt",
+  "productName": "text",
   "version": "0.3.2",
-  "identifier": "com.johnathan.pt",
+  "identifier": "com.johnathan.text",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
@@ -13,7 +13,7 @@
     "withGlobalTauri": true,
     "windows": [
       {
-        "title": "pt",
+        "title": "text",
         "width": 1100,
         "height": 760,
         "minWidth": 480,
@@ -23,7 +23,8 @@
       }
     ],
     "security": {
-      "csp": null,
+      "csp": "default-src 'none'; script-src 'self' blob:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' asset: http://asset.localhost data: blob: https:; media-src 'self' asset: http://asset.localhost data: blob: https:; font-src 'self' data:; connect-src 'self' https: ipc: http://ipc.localhost asset: http://asset.localhost data: blob:; frame-src 'self' about:; object-src 'none'; base-uri 'self'; form-action 'none'",
+      "dangerousDisableAssetCspModification": ["style-src"],
       "assetProtocol": {
         "enable": true,
         "scope": ["**"]
@@ -45,19 +46,24 @@
     },
     "linux": {
       "deb": {
-        "desktopTemplate": "pt.desktop.template",
+        "provides": ["pt"],
+        "conflicts": ["pt"],
+        "replaces": ["pt"],
+        "desktopTemplate": "text.desktop.template",
         "files": {
-          "/usr/share/icons/hicolor/32x32/apps/com.johnathan.pt.png": "icons/32x32.png",
-          "/usr/share/icons/hicolor/128x128/apps/com.johnathan.pt.png": "icons/128x128.png",
-          "/usr/share/icons/hicolor/256x256@2/apps/com.johnathan.pt.png": "icons/128x128@2x.png"
+          "/usr/share/icons/hicolor/32x32/apps/com.johnathan.text.png": "icons/32x32.png",
+          "/usr/share/icons/hicolor/128x128/apps/com.johnathan.text.png": "icons/128x128.png",
+          "/usr/share/icons/hicolor/256x256@2/apps/com.johnathan.text.png": "icons/128x128@2x.png"
         }
       },
       "rpm": {
-        "desktopTemplate": "pt.desktop.template",
+        "provides": ["pt"],
+        "obsoletes": ["pt"],
+        "desktopTemplate": "text.desktop.template",
         "files": {
-          "/usr/share/icons/hicolor/32x32/apps/com.johnathan.pt.png": "icons/32x32.png",
-          "/usr/share/icons/hicolor/128x128/apps/com.johnathan.pt.png": "icons/128x128.png",
-          "/usr/share/icons/hicolor/256x256@2/apps/com.johnathan.pt.png": "icons/128x128@2x.png"
+          "/usr/share/icons/hicolor/32x32/apps/com.johnathan.text.png": "icons/32x32.png",
+          "/usr/share/icons/hicolor/128x128/apps/com.johnathan.text.png": "icons/128x128.png",
+          "/usr/share/icons/hicolor/256x256@2/apps/com.johnathan.text.png": "icons/128x128@2x.png"
         }
       }
     }

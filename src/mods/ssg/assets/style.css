@@ -300,12 +300,19 @@ article input[type="checkbox"] { margin-right: 0.45em; accent-color: var(--accen
 }
 .pagenav .next { text-align: right; margin-left: auto; }
 
+.footnote-reference { font-size: 0.75em; line-height: 0; }
+.footnote-definition { font-size: 0.88em; color: var(--muted); margin: 0.5em 0; }
+.footnote-definition p { display: inline; margin: 0; }
+.footnote-definition-label { margin-right: 0.4em; }
+
 /* ------------------------------------------------------------ printing */
 /* print / save-as-PDF: the same column, chrome removed, always light.
    The PDF sink builds on these classes (.pdf-title, .pdf-toc, .pdf-page). */
 
 @media print {
-  :root, :root[data-theme="dark"] {
+  /* the :not() matches the dark palette's specificity, or a reader on a dark
+     desktop prints pale text on white */
+  :root, :root:not([data-theme="light"]), :root[data-theme="dark"] {
     --paper: #fff;
     --ink: #000;
     --muted: #444;
@@ -331,6 +338,8 @@ article input[type="checkbox"] { margin-right: 0.45em; accent-color: var(--accen
      (see the presentation lesson) — one section per page, border hidden
      since it'd otherwise sit right at the page edge */
   article hr { break-after: page; border: none; margin: 0; }
+  .page-break { break-after: page; }
+  .footnote-definition { break-inside: avoid; }
 }
 
 .pdf-title {

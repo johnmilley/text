@@ -40,7 +40,7 @@ body {
   box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.45);
 }
 body.maximized,
-body.zen,
+body.writing,
 body.macos {
   border: none; /* macOS windows get a native border and shadow */
 }
@@ -48,17 +48,42 @@ body.macos {
 /* ----------------------------------------------------------- title bar */
 /* slim custom title bar (decorations off) — KDE-ish, not GTK-tall */
 
+/* every chrome button is sized from --btn / --icon / --strip, which follow
+   settings → button size (setButtonScale in theme.ts) */
+.icon {
+  display: inline-flex;
+  flex: none;
+  width: var(--icon, 17px);
+  height: var(--icon, 17px);
+}
+.icon svg {
+  width: 100%;
+  height: 100%;
+}
+.btn-label {
+  display: none;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 1.2;
+}
+body.btn-labels .btn-label {
+  display: block;
+}
+
 #titlebar {
   display: flex;
   align-items: center;
-  height: 30px;
+  height: max(30px, var(--btn));
   flex-shrink: 0;
   background: var(--bg-panel);
   border-bottom: 1px solid var(--border);
   user-select: none;
 }
 #titlebar-title {
-  flex: 1;
+  flex: 1 1 0;
+  min-width: 40px;
   text-align: center;
   color: var(--fg-chrome);
   font-size: 0.92em;
@@ -67,42 +92,41 @@ body.macos {
   white-space: nowrap;
   padding: 0 8px;
 }
-#btn-sidebar {
-  width: 28px;
-  height: 100%;
-  border-radius: 0;
-  padding: 0;
-  color: var(--fg-chrome);
-  font-size: 13px;
-}
-#btn-sidebar:hover {
-  color: var(--fg);
-  background: var(--bg-hover);
-}
-/* history nav (‹ ›) + top-bar action icons: same chrome buttons as the window
-   controls, shown on every platform */
+/* history nav + top-bar actions + window controls: one kind of button, on
+   every platform. They give up width before the bar overflows. */
 #titlebar-nav,
-#titlebar-actions {
+#titlebar-actions,
+#titlebar-buttons {
   display: flex;
   height: 100%;
+  min-width: 0;
 }
-#titlebar-nav button,
-#titlebar-actions button {
-  width: 28px;
+#titlebar button {
+  width: var(--btn);
+  min-width: 28px;
+  flex: 0 1 auto;
   height: 100%;
   border-radius: 0;
   padding: 0;
   color: var(--fg-chrome);
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: 3px;
+  font-size: 11px;
 }
-#titlebar-nav button[hidden],
-#titlebar-actions button[hidden] {
+#titlebar-buttons button {
+  width: calc(var(--btn) * 0.8);
+}
+#titlebar-buttons .icon {
+  width: calc(var(--icon) * 0.75);
+  height: calc(var(--icon) * 0.75);
+}
+#titlebar button[hidden] {
   display: none;
 }
-#titlebar-nav button:hover,
-#titlebar-actions button:hover {
+#titlebar button:hover {
   color: var(--fg);
   background: var(--bg-hover);
 }
@@ -113,25 +137,15 @@ body.macos {
 #titlebar-actions #tb-editview.active {
   color: var(--accent);
 }
-#titlebar-buttons {
-  display: flex;
-  height: 100%;
-}
-#titlebar-buttons button {
-  width: 28px;
-  height: 100%;
-  border-radius: 0;
-  padding: 0;
-  color: var(--fg-chrome);
-  font-size: 12px;
-}
-#titlebar-buttons button:hover {
-  color: var(--fg);
-  background: var(--bg-hover);
-}
-#tb-close:hover {
+#titlebar #tb-close:hover {
   background: #c0392b;
   color: #fff;
+}
+/* a narrow window keeps the buttons and lets their names go */
+@media (max-width: 860px) {
+  #titlebar .btn-label {
+    display: none !important;
+  }
 }
 
 button {
@@ -195,8 +209,22 @@ button:hover {
   padding: 6px 8px 4px;
 }
 #sidebar-tabs button {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: calc(var(--btn) * 0.8);
   color: var(--fg-chrome);
-  padding: 3px 9px;
+  padding: 3px 4px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  font-size: 11px;
+}
+#sidebar-tabs .icon,
+.row-actions .icon {
+  width: calc(var(--icon) * 0.8);
+  height: calc(var(--icon) * 0.8);
 }
 #sidebar-tabs button.active {
   color: var(--fg);
@@ -217,6 +245,8 @@ button:hover {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap; /* big buttons take a row of their own */
+  gap: 2px 6px;
   padding: 4px 10px;
   color: var(--fg-chrome);
 }
@@ -255,11 +285,18 @@ button:hover {
 }
 .row-actions {
   display: flex;
+  flex: 1 0 auto;
+  justify-content: flex-end;
   gap: 2px;
 }
 .row-actions button {
-  padding: 0 6px;
+  min-width: calc(var(--btn) * 0.75);
+  height: calc(var(--btn) * 0.7);
+  padding: 0 4px;
   color: var(--fg-chrome);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 .row-actions button:hover {
   color: var(--fg);
@@ -289,10 +326,11 @@ button:hover {
   color: var(--fg-chrome);
 }
 .tree-icon {
-  flex: none;
-  vertical-align: -2px;
+  width: 1.15em;
+  height: 1.15em;
+  vertical-align: -0.2em;
   margin-right: 5px;
-  opacity: 0.4;
+  opacity: 0.5;
 }
 .tree-row:hover .tree-icon,
 .tree-row.current .tree-icon {
@@ -484,7 +522,7 @@ button:hover {
 #pane2-bar {
   display: flex;
   align-items: stretch;
-  height: 30px;
+  height: max(30px, var(--strip));
   flex-shrink: 0;
   background: var(--bg-panel);
   border-bottom: 1px solid var(--border);
@@ -728,7 +766,7 @@ body.preview-replaces-editor #preview {
 #tabbar {
   display: flex;
   align-items: stretch;
-  height: 30px;
+  height: max(30px, var(--strip));
   flex-shrink: 0;
   background: var(--bg-panel);
   border-bottom: 1px solid var(--border);
@@ -751,7 +789,7 @@ body.preview-replaces-editor #preview {
   align-items: center;
   gap: 4px;
   padding: 0 5px 0 12px;
-  max-width: 190px;
+  max-width: 230px;
   min-width: 0;
   border-right: 1px solid var(--border);
   color: var(--fg-chrome);
@@ -784,6 +822,11 @@ body.preview-replaces-editor #preview {
   font-style: normal;
 }
 .tab-close {
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: calc(var(--strip) * 0.75);
   padding: 0 4px;
   color: var(--fg-chrome);
   visibility: hidden;
@@ -801,6 +844,25 @@ body.preview-replaces-editor #preview {
 }
 #tabbar.drop-end #tab-new {
   box-shadow: inset 2px 0 0 var(--accent);
+}
+.tab-close .icon {
+  width: calc(var(--icon) * 0.6);
+  height: calc(var(--icon) * 0.6);
+}
+#tab-new,
+#pane2-new,
+#pane2-close,
+#preview-close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--strip);
+}
+#tab-new .icon,
+#pane2-bar .icon,
+#preview-bar .icon {
+  width: calc(var(--icon) * 0.75);
+  height: calc(var(--icon) * 0.75);
 }
 #tab-new {
   padding: 0 10px;
@@ -856,7 +918,8 @@ body.preview-replaces-editor #preview {
   content: "● ";
   color: var(--accent);
 }
-#sb-mode {
+#sb-mode,
+#sb-format {
   border: 1px solid var(--border);
   border-radius: 10px;
   padding: 0 8px;
@@ -864,7 +927,8 @@ body.preview-replaces-editor #preview {
   background: transparent;
   font-size: inherit;
 }
-#sb-mode:hover {
+#sb-mode:hover,
+#sb-format:hover {
   color: var(--fg);
   border-color: var(--accent);
 }
@@ -2370,52 +2434,85 @@ span.cork-crumb {
   color: var(--fg);
 }
 
-/* ------------------------------------------------------------- zen mode */
+/* --------------------------------------------------------- writing mode */
 /* fullscreen writing: chrome gone, centered column, larger type; the issue
-   bar stays — save conflicts matter even in zen */
+   bar stays — save conflicts matter even here */
 
-body.zen #titlebar,
-body.zen #tabbar,
-body.zen #pane2-bar,
-body.zen .grip {
+body.writing #titlebar,
+body.writing #tabbar,
+body.writing #pane2-bar,
+body.writing #formatbar,
+body.writing #statusbar,
+body.writing .grip {
   display: none !important;
 }
-/* the file sidebar hides in zen unless "keep sidebar in zen" is on */
-body.zen:not(.zen-sidebar) #sidebar,
-body.zen:not(.zen-sidebar) #resizer {
+/* the file sidebar hides unless "keep the sidebar" is on */
+body.writing:not(.writing-sidebar) #sidebar,
+body.writing:not(.writing-sidebar) #resizer {
   display: none !important;
 }
-body.zen .cm-editor {
+body.writing .cm-editor {
   font-size: calc(var(--editor-font-size, 15px) * 1.3);
 }
-body.zen .cm-content {
-  /* the configured line width, but never wider than zen's 68ch reading column
-     (min() also neutralizes the 100vw that means "no limit" outside zen) */
+body.writing .cm-content {
+  /* the configured line width, but never wider than a 68ch reading column
+     (min() also neutralizes the 100vw that means "no limit" elsewhere) */
   max-width: calc(min(var(--line-width, 68ch), 68ch) + 2 * var(--editor-margin, 24px));
   margin: 0 auto;
 }
 /* typewriter, centred: lots of room above and below so the cursor line can
    hold the screen's middle even at the very start and end of a note */
-body.zen.zen-tw:not(.zen-tw-top) .cm-content {
+body.writing.writing-tw:not(.writing-tw-top) .cm-content {
   padding-top: 45vh;
   padding-bottom: 50vh;
 }
 /* typewriter, upper-third anchor: less above, more below */
-body.zen.zen-tw-top .cm-content {
+body.writing.writing-tw-top .cm-content {
   padding-top: 26vh;
   padding-bottom: 70vh;
 }
-/* zen without typewriter: just a clean centred column, modest padding */
-body.zen:not(.zen-tw) .cm-content {
+/* without typewriter: just a clean centred column, modest padding */
+body.writing:not(.writing-tw) .cm-content {
   padding-top: 8vh;
   padding-bottom: 20vh;
 }
-/* split and preview stay usable in zen, but without the giant typewriter
+/* split and preview stay usable in writing mode, but without the giant typewriter
    padding that only makes sense for a single centred column */
-body.zen #content:has(#pane2:not([hidden])) .cm-content,
-body.zen #content:has(#preview:not([hidden])) .cm-content {
+body.writing #content:has(#pane2:not([hidden])) .cm-content,
+body.writing #content:has(#preview:not([hidden])) .cm-content {
   padding-top: 12vh;
   padding-bottom: 30vh;
+}
+
+/* the way out without a keyboard: waits at the top edge. A mouse has to come
+   looking for it; on touch it stays faintly visible. */
+#writing-exit {
+  display: none;
+}
+body.writing #writing-exit {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: fixed;
+  top: calc(10px + env(safe-area-inset-top));
+  right: calc(10px + env(safe-area-inset-right));
+  z-index: 50;
+  width: 44px;
+  height: 44px;
+  border-radius: 22px;
+  color: var(--fg-chrome);
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+#writing-exit:hover,
+#writing-exit:focus-visible {
+  opacity: 1 !important;
+  background: var(--bg-hover);
+}
+@media (pointer: coarse) {
+  body.writing #writing-exit {
+    opacity: 0.4;
+  }
 }
 
 /* ----------------------------------------------------------------- macOS */
@@ -2548,6 +2645,12 @@ body.web #status {
 /* phones: the sidebar becomes a drawer over the editor (the ◧ titlebar
    button and Ctrl+\ still toggle it), pickers get room, targets get bigger */
 @media (max-width: 700px) {
+  /* phones have one size: a thumb's */
+  body.web {
+    --btn: 46px;
+    --icon: 22px;
+    --strip: 42px;
+  }
   body.web #sidebar {
     position: fixed;
     top: calc(48px + env(safe-area-inset-top));
@@ -2596,7 +2699,7 @@ body.web #status {
     padding-right: max(4px, env(safe-area-inset-right));
     background: var(--bg-panel);
   }
-  /* the title is just "pt — name.md", already shown on the tab: give its
+  /* the title is just "name.md — text", already shown on the tab: give its
      room to the buttons instead */
   body.web #titlebar-title {
     flex: 1 1 0;
@@ -2609,21 +2712,10 @@ body.web #status {
     flex: 0 1 auto;
     min-width: 0;
   }
-  body.web #btn-sidebar,
-  body.web #titlebar-nav button,
-  body.web #titlebar-actions button {
+  body.web #titlebar button {
     width: 42px;
-    min-width: 34px;
-    flex: 0 1 auto;
+    min-width: 32px;
     border-radius: 10px;
-  }
-  body.web #titlebar-nav button svg,
-  body.web #titlebar-actions button svg {
-    width: 21px;
-    height: 21px;
-  }
-  body.web #btn-sidebar {
-    font-size: 19px;
   }
   /* no hover on touch — a pressed state instead */
   body.web #titlebar button:hover {
@@ -2644,8 +2736,6 @@ body.web #status {
   body.web .tab-close {
     visibility: visible;
     padding: 0 10px;
-    font-size: 16px;
-    align-self: stretch;
   }
   body.web #tab-new {
     padding: 0 16px;
@@ -2668,7 +2758,7 @@ body.web #status {
     font-size: 14px;
   }
 
-  /* settings: one scrolling row of tabs (no "zen / mode" wrap), more height,
+  /* settings: one scrolling row of tabs (no "writing / mode" wrap), more height,
      and nothing poking past the sheet's edge */
   body.web .settings-box {
     width: calc(100vw - 20px);
@@ -2737,127 +2827,163 @@ body.web #status {
   }
 }
 
-/* ------------------------------------------ markdown accessory bar (mobile) */
-/* a thumb row that floats on top of the soft keyboard while the editor has
-   focus; mdkeybar.ts positions it with visualViewport and toggles [hidden] */
+/* ------------------------------------------------ key bar (phones) */
+/* a floating pill above the soft keyboard while the editor has focus, and the
+   card its ⌘ button opens; mdkeybar.ts positions it with visualViewport */
 
 #md-keybar {
   position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 0;
+  left: 10px;
+  right: 10px;
+  bottom: 8px;
   z-index: 44;
-  display: flex;
-  background: var(--bg-panel);
-  border-top: 1px solid var(--border);
   will-change: transform;
 }
-#md-keybar[hidden] {
-  display: none;
+#md-keybar[hidden],
+#md-keybar [hidden] {
+  display: none !important;
 }
-/* the bar itself: a handful of essentials spread edge to edge — no scrolling */
+/* the last lines of a note scroll clear of the pill */
+body.keybar-on .cm-content {
+  padding-bottom: 50vh;
+}
+#md-keybar .mk-row,
+#md-keybar .mk-card {
+  background: color-mix(in srgb, var(--bg-panel) 94%, var(--fg));
+  border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.22);
+}
 #md-keybar .mk-row {
-  flex: 1;
   display: flex;
-  justify-content: space-between;
-  gap: 4px;
-  padding: 5px 8px;
+  height: 52px;
+  padding: 0 8px;
+  border-radius: 26px;
 }
 #md-keybar .mk-btn {
   flex: 1 1 0;
-  max-width: 84px;
-  height: 42px;
-  border-radius: 8px;
-  color: var(--fg-chrome);
-  font-family: var(--font-editor);
-  font-size: 17px;
+  min-width: 0;
+  padding: 0;
+  border-radius: 22px;
+  margin: 4px 0;
+  color: var(--fg);
   display: flex;
   align-items: center;
   justify-content: center;
 }
-#md-keybar .mk-btn:active {
-  color: var(--fg);
+#md-keybar .mk-btn:hover {
+  background: none;
+}
+#md-keybar .mk-btn:active,
+#md-keybar .mk-btn.mk-on {
   background: var(--bg-hover);
 }
-/* the contextual "open link" chip stands out and sits at the left edge */
+#md-keybar .mk-btn:disabled {
+  opacity: 0.3;
+}
 #md-keybar .mk-open {
-  flex: 0 0 auto;
-  padding: 0 10px;
-  gap: 4px;
-  color: var(--link);
-  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: max-content;
+  height: 40px;
+  margin: 0 0 8px 4px;
+  padding: 0 16px;
+  border-radius: 20px;
+  background: var(--accent);
+  color: var(--bg);
   font-size: 15px;
+  font-weight: 600;
 }
-#md-keybar .mk-open[hidden] {
-  display: none;
+#md-keybar .mk-open .icon {
+  width: 16px;
+  height: 16px;
 }
-#md-keybar .mk-b {
-  font-weight: 750;
+#md-keybar .mk-card {
+  display: flex;
+  flex-direction: column;
+  width: min(300px, 76%);
+  max-height: calc(var(--mk-room, 400px) - 84px - env(safe-area-inset-top));
+  margin: 0 0 8px auto;
+  border-radius: 24px;
+  overflow: hidden;
 }
-#md-keybar .mk-i {
-  font-style: italic;
+#md-keybar .mk-menu,
+#md-keybar .mk-results {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 6px 0;
 }
-#md-keybar .mk-more.mk-on {
+#md-keybar .mk-group + .mk-group {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
+}
+#md-keybar .mk-item {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 20px;
+  border-radius: 0;
   color: var(--fg);
+  font-size: 17px;
+  text-align: left;
+}
+#md-keybar .mk-item:active {
   background: var(--bg-hover);
 }
-/* the ⌘ sheet: the rest of the formatting actions in a thumb grid above the
-   bar, hugging the right edge where the ⌘ button (and the thumb) is */
-#md-keybar .mk-sheet {
-  position: absolute;
-  bottom: calc(100% + 8px);
-  right: 8px;
-  left: 8px;
-  max-width: 400px;
-  margin-left: auto;
+#md-keybar .mk-styles {
   display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 8px;
-  background: var(--bg-panel);
-  border: 1px solid var(--border);
-  border-radius: 16px;
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.35);
+  padding: 0 10px;
 }
-#md-keybar .mk-sheet[hidden] {
-  display: none;
-}
-#md-keybar .mk-sheet-row {
-  display: flex;
-  gap: 6px;
-}
-#md-keybar .mk-cmd {
+#md-keybar .mk-style {
   flex: 1 1 0;
-  height: 56px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 3px;
-  border: 1px solid var(--border);
+  height: 46px;
+  padding: 0;
   border-radius: 10px;
   color: var(--fg);
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
-#md-keybar .mk-cmd:active {
+#md-keybar .mk-style:active {
   background: var(--bg-hover);
 }
-#md-keybar .mk-cmd-glyph {
-  font-family: var(--font-editor);
-  font-size: 17px;
-  line-height: 1;
-}
-#md-keybar .mk-cmd-label {
-  font-size: 11px;
-  color: var(--fg-chrome);
-}
-/* the highlight button's glyph wears the theme's ==highlight== wash */
-#md-keybar .mk-hl .mk-cmd-glyph {
+#md-keybar .mk-highlight .icon {
   background: var(--highlight);
-  padding: 1px 6px;
   border-radius: 4px;
+  box-shadow: 0 0 0 3px var(--highlight);
 }
-#md-keybar .mk-s .mk-cmd-glyph {
-  text-decoration: line-through;
+#md-keybar .mk-search {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 20px;
+  border-top: 1px solid var(--border);
+  color: var(--fg-muted);
+}
+#md-keybar .mk-search .icon {
+  width: 18px;
+  height: 18px;
+}
+#md-keybar .mk-search input {
+  flex: 1;
+  min-width: 0;
+  height: 50px;
+  padding: 0;
+  border: none;
+  outline: none;
+  background: none;
+  color: var(--fg);
+  font: inherit;
+}
+#md-keybar .mk-none {
+  padding: 12px 20px;
+  color: var(--fg-muted);
 }
 
 /* ------------------------------------------------------------ mermaid */
@@ -2880,4 +3006,231 @@ body.web #status {
    the last good diagram is still on screen behind the message */
 .mermaid-block.mermaid-stale svg {
   opacity: 0.35;
+}
+
+/* ----------------------------------------------------- format toolbar */
+/* markdown buttons above the editor (settings → format toolbar) */
+
+#formatbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 0;
+  flex-shrink: 0;
+  padding: 2px 6px;
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--border);
+  user-select: none;
+}
+#formatbar[hidden] {
+  display: none;
+}
+.fb-group {
+  display: flex;
+}
+.fb-group + .fb-group {
+  border-left: 1px solid var(--border);
+  margin-left: 4px;
+  padding-left: 4px;
+}
+#formatbar button {
+  min-width: calc(var(--btn) * 0.8);
+  height: calc(var(--btn) * 0.8);
+  padding: 2px 5px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  font-size: 11px;
+  color: var(--fg-chrome);
+}
+#formatbar button:hover {
+  color: var(--fg);
+}
+#formatbar .icon {
+  width: calc(var(--icon) * 0.8);
+  height: calc(var(--icon) * 0.8);
+}
+
+/* dialog and page buttons grow with the rest, more gently */
+.modal-buttons button,
+.welcome-actions button,
+.set-btn,
+#status button {
+  min-height: calc(20px + var(--btn) * 0.28);
+}
+.set-stepper button,
+.toolbar-order-btn {
+  min-width: calc(14px + var(--btn) * 0.28);
+  min-height: calc(14px + var(--btn) * 0.28);
+}
+#image-tools button,
+#pdf-tools button {
+  min-width: calc(var(--btn) * 0.7);
+  min-height: calc(var(--btn) * 0.6);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+#image-tools button[hidden],
+#pdf-tools button[hidden] {
+  display: none;
+}
+#image-tools .icon,
+#pdf-tools .icon {
+  width: calc(var(--icon) * 0.75);
+  height: calc(var(--icon) * 0.75);
+}
+.welcome-file .icon {
+  width: 1.15em;
+  height: 1.15em;
+  margin-right: 6px;
+  vertical-align: -0.2em;
+  opacity: 0.6;
+}
+
+/* ------------------------------------------------- a file by itself */
+/* no folder open: nothing on screen that is about folders */
+
+body.no-folder #sidebar,
+body.no-folder #resizer,
+body.no-folder #btn-sidebar,
+body.no-folder #tb-capture,
+body.no-folder #tb-calendar,
+body.no-folder #tb-corkboard,
+body.no-folder #tb-scratchpad {
+  display: none;
+}
+/* the traffic lights need their room with or without the sidebar button */
+body.macos.no-folder #titlebar {
+  padding-left: 72px;
+}
+
+/* ----------------------------------------------- footnotes, page breaks */
+
+.cm-footnote-ref {
+  color: var(--link);
+  font-size: 0.8em;
+  vertical-align: super;
+  line-height: 0;
+}
+.cm-footnote-label {
+  color: var(--link);
+}
+#preview-body .footnote-reference {
+  font-size: 0.75em;
+  line-height: 0;
+}
+#preview-body .footnote-reference a {
+  text-decoration: none;
+}
+#preview-body .footnote-definition {
+  margin: 0.5em 0;
+  color: var(--fg-muted);
+  font-size: 0.9em;
+}
+#preview-body .footnote-definition p {
+  display: inline;
+  margin: 0;
+}
+.footnote-definition-label {
+  margin-right: 0.4em;
+}
+/* a page break looks like the gap between two sheets, and says so */
+.page-break {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 26px;
+  border: 1px dashed var(--fg-muted);
+  border-left: none;
+  border-right: none;
+  background: var(--bg-panel);
+  color: var(--fg-muted);
+  font-family: var(--font-ui);
+  font-size: 11px;
+  line-height: 1;
+  user-select: none;
+}
+.page-break::before {
+  content: "page break";
+}
+.cm-content .page-break {
+  display: inline-flex;
+  vertical-align: middle;
+}
+#preview-body .page-break {
+  margin: 1.6em 0;
+}
+
+/* ----------------------------------------------------------- terminal */
+
+#terminal {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  height: 280px;
+  border-top: 1px solid var(--border);
+  background: var(--bg);
+}
+#terminal[hidden],
+body.writing #terminal {
+  display: none;
+}
+#terminal-grip {
+  position: absolute;
+  top: -3px;
+  left: 0;
+  right: 0;
+  height: 6px;
+  z-index: 5;
+  cursor: row-resize;
+}
+#terminal-grip:hover {
+  background: var(--accent);
+  opacity: 0.4;
+}
+#terminal-bar {
+  display: flex;
+  align-items: stretch;
+  height: max(30px, var(--strip));
+  flex-shrink: 0;
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--border);
+  user-select: none;
+}
+#terminal-tabs {
+  display: flex;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+#terminal-bar .bar-spacer {
+  flex: 1;
+}
+#terminal-bar > button {
+  min-width: var(--strip);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 0;
+  color: var(--fg-chrome);
+}
+#terminal-bar > button .icon {
+  width: calc(var(--icon) * 0.75);
+  height: calc(var(--icon) * 0.75);
+}
+#terminal-host {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+.terminal-screen {
+  position: absolute;
+  inset: 6px 4px 4px 10px;
+}
+.terminal-screen[hidden] {
+  display: none;
 }

@@ -171,6 +171,10 @@ class Writer {
         }
         return;
       case "div":
+        if (node.classList.contains("page-break")) {
+          this.out.push('<w:p><w:r><w:br w:type="page"/></w:r></w:p>');
+          return;
+        }
         if (node.classList.contains("footnote-definition")) {
           const label = node.querySelector(".footnote-definition-label")?.textContent ?? "";
           node.querySelector(".footnote-definition-label")?.remove();

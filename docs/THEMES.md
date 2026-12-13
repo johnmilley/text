@@ -1,14 +1,12 @@
 # Writing your own theme
 
-A theme is one TOML file in your themes folder. Drop a file in, and it shows
-up in the theme picker (`Ctrl+Shift+T`) immediately — no rebuild, no restart
-beyond reopening the picker.
+A theme is one TOML file in your themes folder. Drop a file in, and it shows up in the theme picker (`Ctrl+Shift+T`) immediately — no rebuild, no restart beyond reopening the picker.
 
 ## Where themes live
 
 ```
-~/.config/pt/themes/        Linux
-~/Library/Application Support/pt/themes/   macOS
+~/.config/text/themes/        Linux
+~/Library/Application Support/text/themes/   macOS
 ```
 
 Every bundled theme is written here on first run, so the folder is full of
@@ -30,7 +28,7 @@ accent = "#4a6e8a"    # interactive highlights, the active line, the caret
 
 Anything you leave out falls back to a sane default, so you can start with a
 handful of colors and fill the rest in as you go. To start from a complete
-file, copy `pt-dark.toml` (it carries the full token reference in comments)
+file, copy `text-dark.toml` (it carries the full token reference in comments)
 and recolor it.
 
 ## Color tokens

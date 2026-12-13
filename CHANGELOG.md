@@ -1,0 +1,40 @@
+# Changelog
+
+## 1.0.0 (unreleased)
+
+**The app is called text again.** Settings, themes, drafts, and window state
+move over from `pt` the first time it runs; nothing is deleted. The `.rpm` and
+`.deb` replace the `pt` package.
+
+### New
+
+- Open and work on a single file with no folder: `text file`, "open with…", or
+  start a draft with `Alt+N` and save it somewhere later.
+- Text encodings and line endings are detected and kept. Before, a file that
+  wasn't UTF-8 could not be opened on desktop, and was damaged by saving on
+  the web.
+- Terminal panel (``Ctrl+` ``) and "open in terminal" for your own.
+- Source files: line numbers, completion, bracket matching, detected indents,
+  no wrapping.
+- Export a note as a PDF (`Ctrl+Alt+P`), written directly on Linux.
+- Page breaks, visible in the editor and the preview.
+- Footnote command, on the phone's ⌘ menu and in the format toolbar.
+- Optional toolbar of markdown buttons above the editor.
+- Phone key bar redesigned: a floating pill with find, previous/next, hide
+  keyboard, undo/redo, and a ⌘ menu with command search.
+- New icons (Material Symbols), with four other open source packs to choose
+  from.
+
+### Changed
+
+- Buttons are 2× larger by default. Settings has the size, and can put names
+  under the icons.
+- File extensions show in tabs, titles, and the tree. Also a setting.
+- Zen mode is now writing mode, with a button in the top bar.
+- `text <file>` opens just that file; it used to adopt the file's folder.
+
+### Fixed
+
+- All open tabs come back on launch; before, only the last file did.
+- Printing or exporting from a dark desktop no longer gives pale text.
+- Footnotes render in the web build.

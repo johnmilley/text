@@ -19,7 +19,7 @@ needs Ctrl+Shift+X selected first, or just type the tildes by hand).
 the words (on a phone, it's the marker key on the keyboard bar).
 
 > Try it: put your cursor in the word "interactively" in the title above,
-> press `Ctrl+B`. `pt` wraps the whole word for you without needing a
+> press `Ctrl+B`. `text` wraps the whole word for you without needing a
 > selection.
 
 ## 2. headings
@@ -85,6 +85,8 @@ Tab and Shift+Tab hop between cells while editing one; Enter adds a row.
 ## 7. footnotes
 
 A claim needing a source can carry one[^1] without breaking the sentence up.
+`Ctrl+Alt+F` (or Footnote in the phone's ⌘ menu) adds the next number and
+takes you to its entry; press it again there to come back.
 
 [^1]: Definitions go wherever's convenient — usually the bottom of the note,
     like this one. See [[04-academic-book]] for a longer worked example with

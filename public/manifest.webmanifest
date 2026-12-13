@@ -1,6 +1,6 @@
 {
-  "name": "pt",
-  "short_name": "pt",
+  "name": "text",
+  "short_name": "text",
   "description": "Plain-markdown notes, straight from your Dropbox.",
   "start_url": "./",
   "scope": "./",
