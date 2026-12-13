@@ -10,51 +10,53 @@
     <link rel="apple-touch-icon" href="apple-touch-icon.png" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <title>pt</title>
-    <script type="module" crossorigin src="./assets/index-FoOIvzgP.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-Q-03m5Ph.css">
+    <title>text</title>
+    <script type="module" crossorigin src="./assets/index-CnKN2lAJ.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-nqgi4azn.css">
   </head>
 
   <body>
     <header id="titlebar" data-tauri-drag-region>
-      <button id="btn-sidebar" title="Toggle sidebar (Ctrl+\)" aria-label="Toggle sidebar">◧</button>
+      <button id="btn-sidebar" title="Toggle sidebar (Ctrl+\)" aria-label="Toggle sidebar"><span data-icon="sidebar"></span><span class="btn-label">sidebar</span></button>
       <!-- history nav: shown when a note is open (see updateStatus) -->
       <span id="titlebar-nav">
-        <button id="tb-back" title="Back" aria-label="Back" hidden><svg width="17" height="17" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3.5 5.5 8l4.5 4.5"/></svg></button>
-        <button id="tb-fwd" title="Forward" aria-label="Forward" hidden><svg width="17" height="17" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5 10.5 8 6 12.5"/></svg></button>
+        <button id="tb-back" title="Back" aria-label="Back" hidden><span data-icon="back"></span><span class="btn-label">back</span></button>
+        <button id="tb-fwd" title="Forward" aria-label="Forward" hidden><span data-icon="forward"></span><span class="btn-label">forward</span></button>
       </span>
-      <span id="titlebar-title" data-tauri-drag-region>pt</span>
+      <span id="titlebar-title" data-tauri-drag-region>text</span>
       <!-- top-bar actions, same icons on desktop + phone (see styles.css) -->
       <span id="titlebar-actions">
-        <button id="tb-editview" title="Preview / edit (Ctrl+Shift+M)" aria-label="Toggle preview" hidden></button>
-        <button id="tb-capture" title="Quick capture into today's note" aria-label="Quick capture"><svg width="17" height="17" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="2" width="10" height="12" rx="1.4"/><path d="M6 2v12"/><path d="M8 5.2h3.4M8 8h3.4M8 10.8h3.4"/><path d="M2 4.4h2M2 7.1h2M2 9.8h2"/></svg></button>
-        <button id="tb-calendar" title="Daily-note calendar (Ctrl+Shift+C)" aria-label="Daily-note calendar"><svg width="17" height="17" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2"><rect x="2" y="3" width="12" height="11" rx="1.5"/><path d="M2 6h12M5 1.7v2.2M11 1.7v2.2M5.2 8.7h1.4M9.4 8.7h1.4M5.2 11.2h1.4M9.4 11.2h1.4" stroke-linecap="round"/></svg></button>
-        <button id="tb-corkboard" title="Corkboard (Ctrl+Shift+D)" aria-label="Corkboard"><svg width="17" height="17" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"><rect x="1.5" y="1.5" width="13" height="13" rx="1.3"/><rect x="3.4" y="3.4" width="4" height="3.2" rx="0.5"/><rect x="8.6" y="3.4" width="4" height="3.2" rx="0.5"/><rect x="3.4" y="9.4" width="4" height="3.2" rx="0.5"/><rect x="8.6" y="9.4" width="4" height="3.2" rx="0.5"/></svg></button>
-        <button id="tb-scratchpad" title="Scratchpad (Alt+S)" aria-label="Scratchpad"><svg width="17" height="17" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 2.5h10v11H3z"/><path d="M5.2 5.5h5.6M5.2 8h5.6M5.2 10.5h3.2"/></svg></button>
-        <button id="tb-settings" title="Settings (Ctrl+,)" aria-label="Settings"><svg width="17" height="17" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"><path d="M2 4.5h7M2 8h3M2 11.5h8"/><circle cx="11.5" cy="4.5" r="1.7"/><circle cx="7.5" cy="8" r="1.7"/><circle cx="12.5" cy="11.5" r="1.7"/></svg></button>
+        <button id="tb-editview" title="Preview (Ctrl+Shift+M)" aria-label="Preview" hidden><span data-icon="preview"></span><span class="btn-label">preview</span></button>
+        <button id="tb-capture" title="Quick capture into today's note" aria-label="Quick capture into today's note"><span data-icon="capture"></span><span class="btn-label">capture</span></button>
+        <button id="tb-calendar" title="Daily-note calendar (Ctrl+Shift+C)" aria-label="Daily-note calendar"><span data-icon="calendar"></span><span class="btn-label">calendar</span></button>
+        <button id="tb-corkboard" title="Corkboard (Ctrl+Shift+D)" aria-label="Corkboard"><span data-icon="corkboard"></span><span class="btn-label">corkboard</span></button>
+        <button id="tb-scratchpad" title="Scratchpad (Alt+S)" aria-label="Scratchpad"><span data-icon="scratchpad"></span><span class="btn-label">scratchpad</span></button>
+        <button id="tb-terminal" title="Terminal (Ctrl+`)" aria-label="Terminal" hidden><span data-icon="terminal"></span><span class="btn-label">terminal</span></button>
+        <button id="tb-writing" title="Writing mode (Alt+Z)" aria-label="Writing mode"><span data-icon="writing"></span><span class="btn-label">write</span></button>
+        <button id="tb-settings" title="Settings (Ctrl+,)" aria-label="Settings"><span data-icon="settings"></span><span class="btn-label">settings</span></button>
       </span>
       <span id="titlebar-buttons">
-        <button id="tb-min" title="Minimize" aria-label="Minimize" tabindex="-1">&#x2013;</button>
-        <button id="tb-max" title="Maximize" aria-label="Maximize" tabindex="-1">&#x25A1;</button>
-        <button id="tb-close" title="Close" aria-label="Close window" tabindex="-1">&#x2715;</button>
+        <button id="tb-min" title="Minimize" aria-label="Minimize" tabindex="-1"><span data-icon="minimize"></span></button>
+        <button id="tb-max" title="Maximize" aria-label="Maximize" tabindex="-1"><span data-icon="maximize"></span></button>
+        <button id="tb-close" title="Close" aria-label="Close window" tabindex="-1"><span data-icon="close"></span></button>
       </span>
     </header>
 
     <div id="app">
       <aside id="sidebar">
         <nav id="sidebar-tabs">
-          <button data-tab="files" class="active" title="Files">files</button>
-          <button data-tab="search" title="Search everywhere (Ctrl+Shift+F)">search</button>
-          <button data-tab="links" title="Backlinks (Ctrl+Shift+B)">links</button>
+          <button data-tab="files" class="active" title="Files"><span data-icon="files"></span><span class="btn-label">files</span></button>
+          <button data-tab="search" title="Search everywhere (Ctrl+Shift+F)"><span data-icon="search"></span><span class="btn-label">search</span></button>
+          <button data-tab="links" title="Backlinks (Ctrl+Shift+B)"><span data-icon="links"></span><span class="btn-label">links</span></button>
         </nav>
 
         <section id="pane-files" class="pane active">
           <div id="folder-row">
             <span id="folder-name" title="Switch folder (Ctrl+Shift+O)">no folder</span>
             <span class="row-actions">
-              <button id="btn-new-note" title="New note (Ctrl+N)" aria-label="New note">+</button>
-              <button id="btn-new-folder" title="New folder" aria-label="New folder"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"><path d="M1.5 3h4.2l1.6 2h7.2v8H1.5z"/><path d="M8 8.2v3.6M6.2 10h3.6" stroke-linecap="round"/></svg></button>
-              <button id="btn-collapse" title="Collapse all folders" aria-label="Collapse all folders">⊟</button>
+              <button id="btn-new-note" title="New note (Ctrl+N)" aria-label="New note"><span data-icon="new-note"></span></button>
+              <button id="btn-new-folder" title="New folder" aria-label="New folder"><span data-icon="new-folder"></span></button>
+              <button id="btn-collapse" title="Collapse all folders" aria-label="Collapse all folders"><span data-icon="collapse"></span></button>
             </span>
           </div>
           <div id="tree" tabindex="-1"></div>
@@ -80,12 +82,14 @@
       <div id="resizer"></div>
 
       <main id="main">
+        <!-- markdown buttons (settings → appearance → format toolbar) -->
+        <div id="formatbar" role="toolbar" aria-label="Formatting" hidden></div>
         <div id="content">
         <!-- editor group 1: its tab strip, the main pane, and its preview -->
         <div id="group1" class="pane-focused">
         <div id="tabbar">
           <div id="tabs"></div>
-          <button id="tab-new" title="New tab (Ctrl+T)" aria-label="New tab">+</button>
+          <button id="tab-new" title="New tab (Ctrl+T)" aria-label="New tab"><span data-icon="plus"></span></button>
         </div>
         <div id="group1-body">
         <div id="pane1">
@@ -93,12 +97,12 @@
         <button id="btn-table" hidden>view as table</button>
         <div id="image-view" hidden>
           <div id="image-tools">
-            <button id="img-rot-l" title="Rotate left 90°" aria-label="Rotate left">⟲</button>
-            <button id="img-rot-r" title="Rotate right 90°" aria-label="Rotate right">⟳</button>
+            <button id="img-rot-l" title="Rotate left 90°" aria-label="Rotate left"><span data-icon="rotate-left"></span></button>
+            <button id="img-rot-r" title="Rotate right 90°" aria-label="Rotate right"><span data-icon="rotate-right"></span></button>
             <span class="tools-sep"></span>
-            <button id="img-shrink" title="Scale down" aria-label="Scale down">−</button>
+            <button id="img-shrink" title="Scale down" aria-label="Scale down"><span data-icon="minus"></span></button>
             <span id="img-scale" title="Scale (aspect kept)">100%</span>
-            <button id="img-grow" title="Scale up" aria-label="Scale up">+</button>
+            <button id="img-grow" title="Scale up" aria-label="Scale up"><span data-icon="plus"></span></button>
             <span class="tools-sep"></span>
             <button id="img-reset" title="Discard pending edits" hidden>reset</button>
             <button id="img-save-copy" title="Save edited image as a copy" hidden>save copy</button>
@@ -123,9 +127,9 @@
               <span id="pdf-page-total"></span>
             </span>
             <span class="tools-sep"></span>
-            <button id="pdf-shrink" title="Zoom out" aria-label="Zoom out">−</button>
+            <button id="pdf-shrink" title="Zoom out" aria-label="Zoom out"><span data-icon="minus"></span></button>
             <span id="pdf-zoom" title="Zoom (relative to page width)">100%</span>
-            <button id="pdf-grow" title="Zoom in" aria-label="Zoom in">+</button>
+            <button id="pdf-grow" title="Zoom in" aria-label="Zoom in"><span data-icon="plus"></span></button>
             <button id="pdf-fit" title="Fit page width">fit</button>
           </div>
           <div id="pdf-pages"></div>
@@ -138,7 +142,7 @@
           <div id="preview-bar">
             <span class="preview-badge">preview</span>
             <span id="preview-name">preview</span>
-            <button id="preview-close" title="Close preview (Ctrl+Shift+M)" aria-label="Close preview">×</button>
+            <button id="preview-close" title="Close preview (Ctrl+Shift+M)" aria-label="Close preview"><span data-icon="close"></span></button>
           </div>
           <div id="preview-body"></div>
         </div>
@@ -149,13 +153,24 @@
         <div id="pane2" hidden>
           <div id="pane2-bar">
             <div id="pane2-tabs"></div>
-            <button id="pane2-new" title="New tab in the split (Ctrl+T)" aria-label="New tab in the split">+</button>
+            <button id="pane2-new" title="New tab in the split (Ctrl+T)" aria-label="New tab in the split"><span data-icon="plus"></span></button>
             <span class="bar-spacer"></span>
-            <button id="pane2-close" title="Close split (Ctrl+Shift+\)" aria-label="Close split">×</button>
+            <button id="pane2-close" title="Close split (Ctrl+Shift+\)" aria-label="Close split"><span data-icon="close"></span></button>
           </div>
           <div id="editor2-host"></div>
         </div>
         </div>
+        <!-- built-in terminal (Ctrl+`), filled in by terminal.ts -->
+        <section id="terminal" aria-label="Terminal" hidden>
+          <div id="terminal-grip"></div>
+          <div id="terminal-bar">
+            <div id="terminal-tabs"></div>
+            <button id="terminal-new" title="New shell" aria-label="New shell"><span data-icon="plus"></span></button>
+            <span class="bar-spacer"></span>
+            <button id="terminal-hide" title="Hide terminal (Ctrl+`)" aria-label="Hide terminal"><span data-icon="chevron-down"></span></button>
+          </div>
+          <div id="terminal-host"></div>
+        </section>
         <!-- issue bar: hidden unless something needs attention -->
         <footer id="status" hidden>
           <span id="status-text"></span>
@@ -165,11 +180,15 @@
         <footer id="statusbar" hidden>
           <span id="sb-counts"></span>
           <span id="sb-spacer"></span>
+          <button id="sb-format" title="Encoding and line endings"></button>
           <button id="sb-mode" title="Live preview on/off (Ctrl+Shift+L)"></button>
           <span id="sb-cursor"></span>
         </footer>
       </main>
     </div>
+
+    <!-- the way out of writing mode without a keyboard: appears at the top edge -->
+    <button id="writing-exit" title="Leave writing mode (Alt+Z)" aria-label="Leave writing mode"><span data-icon="close"></span></button>
 
     <!-- window resize grips (no native decorations) -->
     <div class="grip" data-dir="North"></div>
