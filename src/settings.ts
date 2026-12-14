@@ -1,7 +1,7 @@
 import type { Config } from "./api";
 import type { HelpItemSpec } from "./mods/types";
 import { baseKey } from "./keys";
-import { drawIcons, ICON_PACKS } from "./icons";
+import { drawIcons, iconEl } from "./icons";
 import { infoBox } from "./modal";
 
 /**
@@ -30,7 +30,7 @@ export interface SettingsHost {
   applyToolbar(): void;
   /** re-apply writing-mode state when its settings change */
   applyWriting(): void;
-  /** button size, labels, icon pack, file extensions, format toolbar */
+  /** button size, names, file extensions, format toolbar */
   applyChrome(): void;
   /** false on the web, which has no terminal to offer */
   desktop: boolean;
@@ -154,9 +154,11 @@ export function openSettings(host: SettingsHost) {
       step = 1,
     ) => {
       const wrap = el("span", "set-stepper");
-      const minus = el("button", "", "−");
+      const minus = el("button");
+      minus.append(iconEl("minus"));
       const value = el("span", "set-value", String(get()));
-      const plus = el("button", "", "+");
+      const plus = el("button");
+      plus.append(iconEl("plus"));
       const bump = (d: number) => {
         set(Math.min(hi, Math.max(lo, get() + d)));
         value.textContent = String(get());
@@ -304,17 +306,8 @@ export function openSettings(host: SettingsHost) {
     row(
       "names under icons",
       checkbox(
-        () => host.config.toolbar_labels,
-        (v) => (host.config.toolbar_labels = v),
-        host.applyChrome,
-      ),
-    );
-    row(
-      "icons",
-      select(
-        () => host.config.icon_pack,
-        (v) => (host.config.icon_pack = v),
-        ICON_PACKS.map((p) => [p.id, p.label]),
+        () => host.config.button_names,
+        (v) => (host.config.button_names = v),
         host.applyChrome,
       ),
     );
@@ -389,11 +382,13 @@ export function openSettings(host: SettingsHost) {
           host.save();
           renderOrderList();
         };
-        const up = el("button", "toolbar-order-btn", "↑");
+        const up = el("button", "toolbar-order-btn");
+        up.append(iconEl("arrow-up"));
         up.title = "move up";
         up.disabled = i === 0;
         up.addEventListener("click", () => move(-1));
-        const down = el("button", "toolbar-order-btn", "↓");
+        const down = el("button", "toolbar-order-btn");
+        down.append(iconEl("arrow-down"));
         down.title = "move down";
         down.disabled = i === host.config.toolbar_order.length - 1;
         down.addEventListener("click", () => move(1));
@@ -594,7 +589,8 @@ export function openSettings(host: SettingsHost) {
       const wrap = el("span", "set-key");
       const kbd = el("kbd");
       kbd.addEventListener("click", () => captureFor(a.id, kbd));
-      const reset = el("button", "set-key-reset", "↺");
+      const reset = el("button", "set-key-reset");
+      reset.append(iconEl("reset"));
       reset.title = `reset to ${host.prettyCombo(a.combo)}`;
       reset.addEventListener("click", () => {
         host.setKey(a.id, null);

@@ -31,6 +31,7 @@ import {
 import type { MarkdownConfig } from "@lezer/markdown";
 import { vim } from "@replit/codemirror-vim";
 import { baseHighlighting, markdownStyling, toggleCheckboxAt, urlAt, wikilinkAt } from "./mdstyle";
+import { iconEl } from "./icons";
 import { imageEmbeds, type ImageResolver } from "./images";
 import { insertLink, setHeading, wrap } from "./mdactions";
 import { tableNextCell, tableNextRow, tablePrevCell } from "./tables";
@@ -354,8 +355,22 @@ export class Editor {
       this.spellcheck.of(spellAttrs(this.spellcheckOn)),
       // heading sections (and code blocks, lists, …) fold via the language's
       // fold info; the gutter chevron shows on hover-worthy lines only
-      codeFolding({ placeholderText: "⋯" }),
-      foldGutter(),
+      codeFolding({
+        placeholderDOM: (_view, onclick) => {
+          const el = iconEl("more", "cm-foldPlaceholder");
+          el.title = "unfold";
+          el.setAttribute("aria-label", "folded text");
+          el.onclick = onclick;
+          return el;
+        },
+      }),
+      foldGutter({
+        markerDOM: (open) => {
+          const el = iconEl(open ? "chevron-down" : "chevron-right");
+          el.title = open ? "fold" : "unfold";
+          return el;
+        },
+      }),
       highlightSelectionMatches(),
       this.completion.of(this.proseCompletion()),
       keymap.of([

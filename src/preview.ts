@@ -1,4 +1,5 @@
 import * as api from "./api";
+import { iconEl } from "./icons";
 
 /**
  * Rendered-markdown preview (Ctrl+Shift+M): a pane beside the editor, laid
@@ -150,13 +151,13 @@ function buildPreviewDeck(body: HTMLElement, path: string) {
 
   const prev = document.createElement("button");
   prev.type = "button";
-  prev.textContent = "‹";
+  prev.append(iconEl("chevron-left"));
   prev.setAttribute("aria-label", "previous slide");
   const count = document.createElement("span");
   count.className = "pv-slide-count";
   const next = document.createElement("button");
   next.type = "button";
-  next.textContent = "›";
+  next.append(iconEl("chevron-right"));
   next.setAttribute("aria-label", "next slide");
   const controls = document.createElement("div");
   controls.className = "pv-slide-controls";

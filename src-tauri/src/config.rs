@@ -52,8 +52,7 @@ const HEADER: &str = r#"# text — config
 #   show_extensions  show file name endings (.md, .txt) in tabs, the title and
 #                 the file tree; off leaves the icons to tell types apart
 #   button_scale  size of the UI buttons: 1 is compact, 2 is the default
-#   toolbar_labels  show names under the top-bar icons
-#   icon_pack     "material", "lucide", "phosphor", "tabler" or "iconoir"
+#   button_names  show names under the icons
 #   format_toolbar  desktop: a row of markdown buttons (headings, bold, lists,
 #                 footnotes, page breaks) above the editor
 #   terminal      terminal app that "open in terminal" starts, e.g. "kitty";
@@ -136,10 +135,8 @@ pub struct Config {
     pub show_extensions: bool,
     /// UI button size multiplier (1 = compact)
     pub button_scale: f64,
-    /// names under the top-bar icons
-    pub toolbar_labels: bool,
-    /// which bundled icon set to draw the UI with
-    pub icon_pack: String,
+    /// names under the icons
+    pub button_names: bool,
     /// desktop markdown button row above the editor
     pub format_toolbar: bool,
     /// terminal app for "open in terminal" ("" = first one installed)
@@ -233,8 +230,7 @@ impl Default for Config {
             preview_replaces_editor: false,
             show_extensions: true,
             button_scale: 2.0,
-            toolbar_labels: false,
-            icon_pack: "material".into(),
+            button_names: true,
             format_toolbar: false,
             terminal: "".into(),
             paper: "".into(),

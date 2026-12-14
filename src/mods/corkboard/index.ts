@@ -16,6 +16,7 @@
  */
 
 import type { Entry } from "../../api";
+import { iconEl } from "../../icons";
 import type { Mod, TextAPI } from "../types";
 
 function el<K extends keyof HTMLElementTagNameMap>(
@@ -144,7 +145,7 @@ async function renderBoard(app: TextAPI, box: HTMLElement, root: string, dir: st
     const c = el(last ? "span" : "button", "cork-crumb", label);
     if (!last) c.addEventListener("click", () => void renderBoard(app, box, root, target));
     crumbs.append(c);
-    if (!last) crumbs.append(el("span", "cork-crumb-sep", "›"));
+    if (!last) crumbs.append(iconEl("chevron-right", "cork-crumb-sep"));
   };
   crumb(root.split("/").pop() ?? root, root, segs.length === 0);
   segs.forEach((seg, i) => crumb(seg, `${root}/${segs.slice(0, i + 1).join("/")}`, i === segs.length - 1));
@@ -177,7 +178,8 @@ async function renderBoard(app: TextAPI, box: HTMLElement, root: string, dir: st
         const [fm, body] = splitFrontmatter(text);
         syn.textContent = synopsisField(fm) ?? excerpt(body);
 
-        const edit = el("button", "cork-edit", "✎");
+        const edit = el("button", "cork-edit");
+        edit.append(iconEl("edit"));
         edit.title = "edit synopsis (saved to the note's frontmatter)";
         edit.addEventListener("click", (e) => {
           e.stopPropagation();
@@ -242,7 +244,7 @@ async function renderBoard(app: TextAPI, box: HTMLElement, root: string, dir: st
 
   // trailing "+" card: start a new note in this folder
   const add = el("div", "cork-card cork-add");
-  add.append(el("div", "cork-add-plus", "+"), el("div", "cork-syn", "new note"));
+  add.append(iconEl("plus", "cork-add-plus"), el("div", "cork-syn", "new note"));
   add.addEventListener("click", () => {
     void (async () => {
       const name = (await app.ui.prompt("name the new note", "untitled.md"))?.trim();

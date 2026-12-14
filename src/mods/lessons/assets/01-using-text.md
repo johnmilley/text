@@ -100,7 +100,7 @@ break, drawn as a dashed band in the editor and the preview.
 `Ctrl+,` opens Settings, now organized into tabs:
 
 - **appearance** — theme, fonts, line width/margins, sidebar side, whether
-  preview replaces the editor, button size, the icon pack, names under icons,
+  preview replaces the editor, button size, names under icons,
   file extensions, the format toolbar, and which icons show in the top bar.
 - **editing** — vim mode, single-line-break rendering, spellcheck.
 - **writing mode** — the options mentioned above.

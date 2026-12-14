@@ -22,13 +22,14 @@ move over from `pt` the first time it runs; nothing is deleted. The `.rpm` and
 - Optional toolbar of markdown buttons above the editor.
 - Phone key bar redesigned: a floating pill with find, previous/next, hide
   keyboard, undo/redo, and a ⌘ menu with command search.
-- New icons (Material Symbols), with four other open source packs to choose
-  from.
+- New icons: Material Symbols throughout, with their names underneath.
+- Press and hold a file, folder, or tab on a phone for the menu a right-click
+  gives: rename, delete, move, duplicate…
 
 ### Changed
 
-- Buttons are 2× larger by default. Settings has the size, and can put names
-  under the icons.
+- Buttons are 2× larger by default. Settings has the size, and can hide the
+  names under the icons.
 - File extensions show in tabs, titles, and the tree. Also a setting.
 - Zen mode is now writing mode, with a button in the top bar.
 - `text <file>` opens just that file; it used to adopt the file's folder.

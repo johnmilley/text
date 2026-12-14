@@ -21,7 +21,8 @@ import { webBootstrap } from "./webboot";
 import "./fonts";
 import { Editor, type NoteRef } from "./editor";
 import { initMdKeyBar } from "./mdkeybar";
-import { drawIcons, iconEl, setIcon, setIconPack } from "./icons";
+import { drawIcons, iconEl, setIcon } from "./icons";
+import { onLongPress } from "./longpress";
 import { FORMAT, footnote, insertPageBreak, type MdAction, TOOLBAR_GROUPS } from "./mdactions";
 import { hideTerminal, initTerminal, newShell, refreshTerminal, showTerminal, terminalOpen } from "./terminal";
 import { paperSize, printDocument, writePdf, writesPdfDirectly } from "./pdfexport";
@@ -512,6 +513,7 @@ function renderEntry(entry: api.Entry, depth: number): HTMLElement {
   row.appendChild(label);
   if (!entry.is_dir && /conflicted copy/i.test(entry.name)) {
     row.classList.add("conflicted");
+    row.append(iconEl("warning", "tree-conflict"));
     row.title = "Dropbox conflicted copy";
   }
 
@@ -597,6 +599,9 @@ treeEl.addEventListener("contextmenu", (e) => {
   if (entry && multiSel.size > 1) showBulkContextMenu(e, [...multiSel]);
   else showContextMenu(e, entry);
 });
+onLongPress(treeEl);
+onLongPress($("#tabs"));
+onLongPress($("#pane2-tabs"));
 
 // ------------------------------------------------------ tree keyboard nav
 // Ctrl+E focuses the tree; arrows walk the visible rows, Enter opens (and
@@ -866,18 +871,27 @@ function openCtxMenu(e: MouseEvent, items: [string, () => void][]) {
   if (!items.length) return;
   const menu = document.createElement("div");
   menu.id = "ctx-menu";
+  const close = () => {
+    menu.remove();
+    document.removeEventListener("mousedown", outside, true);
+    document.removeEventListener("touchstart", outside, true);
+  };
+  // a press anywhere else dismisses the menu. A finger's press does only
+  // that: without preventDefault it would also open the row underneath.
+  const outside = (ev: Event) => {
+    if (menu.contains(ev.target as Node)) return;
+    if (ev.type === "touchstart" && menu.isConnected && ev.cancelable) ev.preventDefault();
+    close();
+  };
   for (const [label, run] of items) {
     const item = document.createElement("div");
     item.textContent = label;
-    // mousedown, not click: the document-level close handler below also fires
-    // on mousedown and would remove the menu before a click could complete.
-    item.addEventListener("mousedown", (ev) => {
-      // preventDefault so the browser doesn't move focus to the menu item after
-      // this handler — otherwise a dialog opened by run() (move/rename) would
-      // lose the focus it just put on its input, forcing a click to type.
-      ev.preventDefault();
-      ev.stopPropagation();
-      menu.remove();
+    // keep the focus where it is until the action decides
+    item.addEventListener("mousedown", (ev) => ev.preventDefault());
+    // click, so a finger can scroll a long menu without setting things off,
+    // and a dialog the action opens never sees the tail end of the tap
+    item.addEventListener("click", () => {
+      close();
       run();
     });
     menu.appendChild(item);
@@ -891,8 +905,8 @@ function openCtxMenu(e: MouseEvent, items: [string, () => void][]) {
   const top = Math.max(margin, Math.min(e.clientY, window.innerHeight - rect.height - margin));
   menu.style.left = `${left}px`;
   menu.style.top = `${top}px`;
-  const close = () => menu.remove();
-  setTimeout(() => document.addEventListener("mousedown", close, { once: true }));
+  document.addEventListener("mousedown", outside, true);
+  document.addEventListener("touchstart", outside, { capture: true, passive: false });
 }
 
 /** Right-click menu for a tree row, or for the tree background (no entry). The
@@ -915,7 +929,7 @@ function showContextMenu(e: MouseEvent, entry: api.Entry | undefined) {
           if (root) void api.openWindow(root, entry.path).catch(() => {});
         },
       ]);
-      top.push(["open in split pane", () => void openInSplit(entry.path)]);
+      if (!isPhone()) top.push(["open in split pane", () => void openInSplit(entry.path)]);
       rest.push(["move to…", () => void moveFileTo(entry.path)]);
       rest.push(["copy to folder…", () => void copyFileTo(entry.path)]);
       rest.push(["find references", () => void showReferences(entry.path)]);
@@ -1003,8 +1017,15 @@ function buildTextApi(): TextAPI {
       if (!row) return;
       const el = document.createElement("button");
       el.id = btn.id;
-      if (btn.icon) el.innerHTML = btn.icon;
-      else el.textContent = btn.label;
+      if (btn.icon) {
+        const icon = document.createElement("span");
+        icon.className = "icon";
+        icon.innerHTML = btn.icon;
+        const name = document.createElement("span");
+        name.className = "btn-label";
+        name.textContent = btn.label;
+        el.append(icon, name);
+      } else el.textContent = btn.label;
       if (btn.title) el.title = btn.title;
       el.addEventListener("click", btn.run);
       row.appendChild(el);
@@ -1249,6 +1270,7 @@ function renderTabs() {
       close.title = "Close tab (Ctrl+W)";
       close.addEventListener("mousedown", (e) => e.stopPropagation());
       close.addEventListener("click", () => void closeTab(i));
+      if (el.classList.contains("external")) el.append(iconEl("external", "tab-external"));
       el.append(label, close);
       el.addEventListener("mousedown", (e) => {
         if (e.button !== 0) return;
@@ -3831,11 +3853,10 @@ async function applyConfigFromDisk() {
   refreshTerminal();
 }
 
-/** Button size, labels, icon pack, and file names throughout the chrome. */
+/** Button size, names, and file names throughout the chrome. */
 function applyChrome() {
   setButtonScale(config.button_scale);
-  document.body.classList.toggle("btn-labels", config.toolbar_labels);
-  void setIconPack(config.icon_pack);
+  document.body.classList.toggle("btn-labels", config.button_names);
   renderTree();
   renderTabs();
   if (split !== "off") renderPane2Tabs();

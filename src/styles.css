@@ -2,7 +2,7 @@
 
 :root {
   /* thin folder outline, masked so it picks up the surrounding text color */
-  --folder-glyph: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.3' stroke-linejoin='round'><path d='M1.6 4.2h4l1.5 2h7.3v7.1H1.6z'/></svg>");
+  --folder-glyph: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 -960 960 960'><path d='M140-160q-24 0-42-18.5T80-220v-520q0-23 18-41.5t42-18.5h256q12.44 0 23.72 5t19.37 13.09L481-740h339q23 0 41.5 18.5T880-680v460q0 23-18.5 41.5T820-160H140Zm0-60h680v-460H456l-60-60H140v520Zm0 0v-520 520Z'/></svg>");
   /* chrome text (toolbars, tabs, title bar): most themes' fg-muted is too dim
      for interactive UI, so nudge it toward fg. Hints and captions keep the
      plain muted color. A theme's raw css can override this. */
@@ -141,8 +141,9 @@ body.btn-labels .btn-label {
   background: #c0392b;
   color: #fff;
 }
-/* a narrow window keeps the buttons and lets their names go */
-@media (max-width: 860px) {
+/* a narrow window keeps the buttons and lets their names go; phones have
+   their own fit, below */
+@media (min-width: 701px) and (max-width: 860px) {
   #titlebar .btn-label {
     display: none !important;
   }
@@ -295,8 +296,14 @@ button:hover {
   padding: 0 4px;
   color: var(--fg-chrome);
   display: inline-flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+  font-size: 11px;
+}
+body.btn-labels .row-actions button {
+  height: auto;
+  min-height: calc(var(--btn) * 0.8);
 }
 .row-actions button:hover {
   color: var(--fg);
@@ -343,8 +350,11 @@ button:hover {
   background: var(--bg-hover);
   color: var(--accent);
 }
-.tree-row.conflicted .tree-label::after {
-  content: " ⚠";
+.tree-conflict {
+  width: 1.15em;
+  height: 1.15em;
+  margin-left: 4px;
+  vertical-align: -0.2em;
   color: var(--accent);
 }
 /* keyboard navigation (Ctrl+E): the row the arrows are on */
@@ -816,10 +826,11 @@ body.preview-replaces-editor #preview {
 .tab.external .tab-label {
   font-style: italic;
 }
-.tab.external .tab-label::before {
-  content: "↗ ";
+.tab-external {
+  width: 1.1em;
+  height: 1.1em;
+  margin-right: 3px;
   opacity: 0.55;
-  font-style: normal;
 }
 .tab-close {
   align-self: stretch;
@@ -1423,10 +1434,33 @@ body.tree-dragging * {
   box-shadow: 0 6px 24px rgba(0, 0, 0, 0.3);
   padding: 4px 0;
   min-width: 150px;
+  max-height: calc(100dvh - 8px);
+  overflow-y: auto;
 }
 #ctx-menu div {
   padding: 4px 14px;
   cursor: pointer;
+}
+/* a finger's menu: taller rows, and a long one scrolls */
+@media (pointer: coarse) {
+  #ctx-menu {
+    max-width: calc(100vw - 8px);
+    border-radius: 10px;
+    font-size: 15px;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+  }
+  #ctx-menu div {
+    padding: 11px 18px;
+  }
+  /* press and hold is the menu (longpress.ts), not text selection */
+  #tree,
+  .tab {
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+  }
 }
 #ctx-menu div:hover {
   background: var(--bg-hover);
@@ -2251,8 +2285,8 @@ span.cork-crumb {
   color: var(--fg-muted);
 }
 .cork-add-plus {
-  font-size: 1.6em;
-  line-height: 1;
+  width: 2em;
+  height: 2em;
 }
 
 .latex-box {
@@ -2310,12 +2344,13 @@ span.cork-crumb {
 }
 .cal-title {
   flex: 1;
+  white-space: nowrap;
   text-align: center;
   color: var(--fg);
 }
 .cal-head button {
   border: 1px solid var(--border);
-  padding: 1px 9px;
+  padding: 1px 6px;
   color: var(--fg-chrome);
 }
 .cal-head button:hover {
@@ -2716,6 +2751,14 @@ body.web #status {
     width: 42px;
     min-width: 32px;
     border-radius: 10px;
+    gap: 1px;
+    font-size: 9px;
+  }
+  /* ten names across a phone: let one lean into its margin, never "calen…" */
+  body.web #titlebar .btn-label {
+    max-width: none;
+    overflow: visible;
+    letter-spacing: -0.01em;
   }
   /* no hover on touch — a pressed state instead */
   body.web #titlebar button:hover {
@@ -3050,6 +3093,35 @@ body.keybar-on .cm-content {
 #formatbar .icon {
   width: calc(var(--icon) * 0.8);
   height: calc(var(--icon) * 0.8);
+}
+
+/* icons inside small text buttons and lines follow the text size */
+.set-stepper .icon,
+.toolbar-order-btn .icon,
+.set-key-reset .icon,
+.pv-slide-controls .icon,
+.cal-head .icon,
+.cork-edit .icon,
+.cork-crumb-sep,
+.cm-foldGutter .icon,
+.cm-foldPlaceholder {
+  width: 1.25em;
+  height: 1.25em;
+}
+.set-stepper button,
+.toolbar-order-btn,
+.set-key-reset,
+.pv-slide-controls button,
+.cal-head button,
+.cork-edit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.cork-crumb-sep,
+.cm-foldGutter .icon,
+.cm-foldPlaceholder {
+  vertical-align: middle;
 }
 
 /* dialog and page buttons grow with the rest, more gently */

@@ -132,7 +132,7 @@ combos); `WEBKIT_DISABLE_DMABUF_RENDERER=0` overrides.
 ## Configuration
 
 `Ctrl+,` opens settings: theme and font with live preview, sizes, margins,
-line width, button size, icon pack, format toolbar, live preview, status bar,
+line width, button size, names under icons, format toolbar, live preview, status bar,
 vim mode, daily/image folders, and every shortcut (click a binding, press new keys). It persists to `~/.config/text/config.toml`,
 which stays hand-editable and documents every field in its comment header.
 
@@ -196,4 +196,4 @@ src/mods/          the extension system + reference mods
                    (ssg, dataview, daily, toc) — see MOD_API.md
 ```
 
-MIT licensed. Icon packs: [THIRD_PARTY_ICONS.md](THIRD_PARTY_ICONS.md).
+MIT licensed. Icons: Material Symbols, [THIRD_PARTY_ICONS.md](THIRD_PARTY_ICONS.md).

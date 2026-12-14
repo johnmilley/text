@@ -1,3 +1,4 @@
+import { iconEl } from "../../icons";
 import type { TextAPI } from "../types";
 
 /**
@@ -55,10 +56,11 @@ export function openCalendar(app: TextAPI, host: CalendarHost) {
     head.className = "cal-head";
     const title = document.createElement("span");
     title.className = "cal-title";
-    const nav = (label: string, tip: string, run: () => void) => {
+    const nav = (label: string | Node, tip: string, run: () => void) => {
       const b = document.createElement("button");
-      b.textContent = label;
+      b.append(label);
       b.title = tip;
+      b.setAttribute("aria-label", tip);
       b.addEventListener("click", run);
       return b;
     };
@@ -218,8 +220,8 @@ export function openCalendar(app: TextAPI, host: CalendarHost) {
     };
 
     head.append(
-      nav("«", "previous year", () => shiftYear(-1)),
-      nav("‹", "previous month", () => shift(-1)),
+      nav(iconEl("first"), "previous year", () => shiftYear(-1)),
+      nav(iconEl("chevron-left"), "previous month", () => shift(-1)),
       title,
       nav("today", "back to today", () => {
         year = today.getFullYear();
@@ -227,8 +229,8 @@ export function openCalendar(app: TextAPI, host: CalendarHost) {
         sel = today.getDate();
         render(true);
       }),
-      nav("›", "next month", () => shift(1)),
-      nav("»", "next year", () => shiftYear(1)),
+      nav(iconEl("chevron-right"), "next month", () => shift(1)),
+      nav(iconEl("last"), "next year", () => shiftYear(1)),
     );
 
     box.append(head, grid, panel);

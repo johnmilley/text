@@ -97,10 +97,8 @@ export interface Config {
   show_extensions: boolean;
   /** UI button size: 1 = compact, 2 = default */
   button_scale: number;
-  /** names under the top-bar icons */
-  toolbar_labels: boolean;
-  /** see src/icons */
-  icon_pack: string;
+  /** names under the icons */
+  button_names: boolean;
   /** desktop row of markdown buttons above the editor */
   format_toolbar: boolean;
   /** terminal app for "open in terminal"; "" = first one installed */

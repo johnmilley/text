@@ -116,8 +116,8 @@ Summary:
 | Method | What it does |
 | --- | --- |
 | `registerCommand({ id, title, combo?, run })` | Adds an action. With a `combo` it becomes keybindable and shows in the shortcuts list; users rebind it under `id` in `config.toml`'s `[keys]`. |
-| `addContextMenuItem({ label, scope, when?, run })` | Adds a tree right-click item. `scope` is any of `"file"`, `"folder"`, `"root"` (the tree background). Optional `when(target)` narrows further (e.g. by extension) — omit to show whenever `scope` matches. `run` receives `{ scope, path }`. |
-| `addToolbarButton({ id, label, title?, run })` | Adds a button to the sidebar footer. |
+| `addContextMenuItem({ label, scope, when?, run })` | Adds a tree right-click (on a phone, press-and-hold) item. `scope` is any of `"file"`, `"folder"`, `"root"` (the tree background). Optional `when(target)` narrows further (e.g. by extension) — omit to show whenever `scope` matches. `run` receives `{ scope, path }`. |
+| `addToolbarButton({ id, label, title?, icon?, run })` | Adds a button to the row above the file tree. With `icon` (inline SVG) the label goes under it, when names are on. |
 | `addHelpItem({ label, button?, hint?, run })` | Adds a row to the help tab of the settings panel (e.g. the lessons generator). |
 | `registerBlockRenderer({ lang, render })` | Renders a fenced-code block of `lang` as a live widget (below the fence, or replacing it in live preview). See [Block renderers](#block-renderers). |
 | `onStartup(fn)` | Runs `fn` once the app has finished starting up (root opened). |
