@@ -63,8 +63,8 @@ const HEADER: &str = r#"# text — config
 #   toolbar_corkboard show the corkboard icon in the top bar
 #   toolbar_scratchpad  show the scratchpad icon in the top bar
 #   toolbar_preview   show the edit/preview toggle icon in the top bar
-#   toolbar_order     display order of the capture/calendar/corkboard/
-#                 scratchpad icons
+#   toolbar_order     display order of the top-bar icons (or drag one icon
+#                 onto another in the top bar to swap them)
 #
 # Version history (Ctrl+Shift+H) is kept beside this file, under
 # history/<note>-<hash>/, one snapshot every couple of minutes while a note
@@ -155,7 +155,7 @@ pub struct Config {
     pub toolbar_terminal: bool,
     /// show the edit/preview toggle icon in the top bar
     pub toolbar_preview: bool,
-    /// display order of the capture/calendar/corkboard/scratchpad top-bar icons
+    /// display order of the top-bar icons (ids are the buttons' ids minus `tb-`)
     pub toolbar_order: Vec<String>,
     /// app-level shortcut overrides: action -> "ctrl+shift+x" style combo
     pub keys: BTreeMap<String, String>,
@@ -240,7 +240,12 @@ impl Default for Config {
             toolbar_scratchpad: true,
             toolbar_terminal: false,
             toolbar_preview: true,
-            toolbar_order: vec!["capture".into(), "calendar".into(), "corkboard".into(), "scratchpad".into()],
+            toolbar_order: [
+                "loose-note", "editview", "capture", "calendar", "corkboard", "scratchpad", "terminal", "writing",
+                "settings",
+            ]
+            .map(String::from)
+            .to_vec(),
             keys: default_keys(),
         }
     }

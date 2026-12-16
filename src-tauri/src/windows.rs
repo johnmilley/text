@@ -15,6 +15,10 @@ pub struct WindowParams(pub Mutex<HashMap<String, WindowInit>>);
 pub struct WindowInit {
     pub root: Option<String>,
     pub file: Option<String>,
+    /// start a fresh draft in this window, belonging to no folder
+    /// (`text --new-note`, the launcher's "New note" action)
+    #[serde(default)]
+    pub draft: bool,
 }
 
 static NEXT_WINDOW: AtomicUsize = AtomicUsize::new(1);
@@ -25,14 +29,17 @@ static NEXT_WINDOW: AtomicUsize = AtomicUsize::new(1);
 /// None for a plain `text`, which restores the last session.
 pub fn cli_params() -> Option<WindowInit> {
     let arg = std::env::args().nth(1)?;
+    if arg == "--new-note" {
+        return Some(WindowInit { root: None, file: None, draft: true });
+    }
     if arg.starts_with('-') {
-        return None; // no flags
+        return None; // no other flags
     }
     let cwd = std::env::current_dir().ok()?;
     let path = cwd.join(&arg); // absolute args pass through join unchanged
     let clean = |p: &std::path::Path| p.canonicalize().ok().map(|c| c.to_string_lossy().into_owned());
     if path.is_dir() {
-        Some(WindowInit { root: clean(&path), file: None })
+        Some(WindowInit { root: clean(&path), file: None, draft: false })
     } else {
         // file may not exist yet (`text newnote.md`) — resolve via its parent
         let file = path
@@ -40,7 +47,7 @@ pub fn cli_params() -> Option<WindowInit> {
             .and_then(|d| d.canonicalize().ok())
             .zip(path.file_name())
             .map(|(dir, name)| dir.join(name).to_string_lossy().into_owned());
-        Some(WindowInit { root: None, file })
+        Some(WindowInit { root: None, file, draft: false })
     }
 }
 
@@ -59,7 +66,7 @@ pub async fn open_window(
         .0
         .lock()
         .unwrap()
-        .insert(label.clone(), WindowInit { root, file });
+        .insert(label.clone(), WindowInit { root, file, draft: false });
     // mirrors the main window's config in tauri.conf.json (and the macOS
     // overrides in tauri.macos.conf.json: native overlay title bar there)
     let builder = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App("index.html".into()))

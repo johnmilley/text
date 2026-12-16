@@ -111,7 +111,7 @@ export interface Config {
   toolbar_scratchpad: boolean;
   toolbar_terminal: boolean;
   toolbar_preview: boolean;
-  /** display order of the capture/calendar/corkboard/scratchpad top-bar icons */
+  /** display order of the top-bar icons (ids are the buttons' ids minus `tb-`) */
   toolbar_order: string[];
   keys: Record<string, string>;
 }
@@ -124,6 +124,8 @@ export interface ImageContent {
 export interface WindowInit {
   root: string | null;
   file: string | null;
+  /** start a fresh draft that belongs to no folder (`text --new-note`) */
+  draft?: boolean;
 }
 
 export interface TaskItem {

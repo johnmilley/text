@@ -10,6 +10,12 @@ move over from `pt` the first time it runs; nothing is deleted. The `.rpm` and
 
 - Open and work on a single file with no folder: `text file`, "open with…", or
   start a draft with `Alt+N` and save it somewhere later.
+- **new** (first icon in the top bar, `Ctrl+Alt+N`) opens a fresh note in its
+  own window, tied to no folder and no open window. It is also on the
+  launcher: right-click text for "New note", or run `text --new-note`.
+- Rearrange the top bar by dragging one icon onto another: they swap. Every
+  icon in the group moves now (new, preview, write and settings too), and the
+  list in settings swaps by drag as well.
 - Text encodings and line endings are detected and kept. Before, a file that
   wasn't UTF-8 could not be opened on desktop, and was damaged by saving on
   the web.

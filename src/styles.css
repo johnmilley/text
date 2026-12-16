@@ -1554,6 +1554,39 @@ body.tree-dragging * {
 .toolbar-order-btn:disabled {
   opacity: 0.35;
 }
+.toolbar-order-item {
+  cursor: grab;
+  border-radius: 4px;
+  touch-action: none;
+}
+.toolbar-order-grip {
+  color: var(--fg-dim, var(--fg));
+  opacity: 0.5;
+  font-size: 1.1em;
+  line-height: 1;
+}
+
+/* drag one icon onto another to swap them (top bar + the settings list) */
+.swap-source {
+  pointer-events: none;
+  position: relative;
+  z-index: 50;
+  opacity: 0.75;
+  background: var(--bg-hover);
+  cursor: grabbing;
+}
+.swapping,
+.swapping * {
+  cursor: grabbing !important;
+}
+.swap-target {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  background: var(--bg-hover);
+}
+#titlebar-actions button {
+  touch-action: none;
+}
 .set-btn,
 .settings-foot button {
   border: 1px solid var(--border);

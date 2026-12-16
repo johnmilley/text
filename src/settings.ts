@@ -3,6 +3,7 @@ import type { HelpItemSpec } from "./mods/types";
 import { baseKey } from "./keys";
 import { drawIcons, iconEl } from "./icons";
 import { infoBox } from "./modal";
+import { dragSwap, swapIds, toolbarOrder } from "./toolbar";
 
 /**
  * The settings panel (Ctrl+,): a friendly face over config.toml. Everything
@@ -323,30 +324,38 @@ export function openSettings(host: SettingsHost) {
       );
     }
 
-    // shown/hidden individually, and reorderable — up/down instead of
-    // drag-and-drop, since there are only a few of them
-    const TOOLBAR_ICONS: { id: string; label: string; get: () => boolean; set: (v: boolean) => void }[] = [
+    // shown/hidden individually, and reorderable: drag a row onto another
+    // to swap them (the up/down buttons do the same from the keyboard)
+    type ToolbarIcon = { id: string; label: string; get?: () => boolean; set?: (v: boolean) => void };
+    const TOOLBAR_ICONS: ToolbarIcon[] = [
+      { id: "loose-note", label: "new note (own window)" },
+      {
+        id: "editview",
+        label: "edit/preview toggle",
+        get: () => host.config.toolbar_preview,
+        set: (v) => (host.config.toolbar_preview = v),
+      },
       {
         id: "capture",
-        label: "quick capture icon",
+        label: "quick capture",
         get: () => host.config.toolbar_capture,
         set: (v) => (host.config.toolbar_capture = v),
       },
       {
         id: "calendar",
-        label: "calendar icon",
+        label: "calendar",
         get: () => host.config.toolbar_calendar,
         set: (v) => (host.config.toolbar_calendar = v),
       },
       {
         id: "corkboard",
-        label: "corkboard icon",
+        label: "corkboard",
         get: () => host.config.toolbar_corkboard,
         set: (v) => (host.config.toolbar_corkboard = v),
       },
       {
         id: "scratchpad",
-        label: "scratchpad icon",
+        label: "scratchpad",
         get: () => host.config.toolbar_scratchpad,
         set: (v) => (host.config.toolbar_scratchpad = v),
       },
@@ -354,44 +363,54 @@ export function openSettings(host: SettingsHost) {
         ? [
             {
               id: "terminal",
-              label: "terminal icon",
+              label: "terminal",
               get: () => host.config.toolbar_terminal,
               set: (v: boolean) => (host.config.toolbar_terminal = v),
             },
           ]
         : []),
+      { id: "writing", label: "writing mode" },
+      { id: "settings", label: "settings" },
     ];
-    const knownIds = TOOLBAR_ICONS.map((i) => i.id);
-    host.config.toolbar_order = (host.config.toolbar_order ?? []).filter((id) => knownIds.includes(id));
-    for (const id of knownIds) if (!host.config.toolbar_order.includes(id)) host.config.toolbar_order.push(id);
+    host.config.toolbar_order = toolbarOrder(host.config.toolbar_order);
 
+    body.appendChild(el("div", "set-hint", "top-bar icons: drag a row onto another to swap them, or drag the icons in the top bar itself"));
     const orderList = el("div", "toolbar-order-list");
+    const reorder = (a: string, b: string) => {
+      swapIds(host.config.toolbar_order, a, b);
+      host.applyToolbar();
+      host.save();
+      renderOrderList();
+    };
+    dragSwap(orderList, ".toolbar-order-item", (from, to) => reorder(from.dataset.id!, to.dataset.id!));
     const renderOrderList = () => {
       orderList.replaceChildren();
-      host.config.toolbar_order.forEach((id, i) => {
-        const icon = TOOLBAR_ICONS.find((t) => t.id === id);
-        if (!icon) return;
+      const shown = host.config.toolbar_order.filter((id) => TOOLBAR_ICONS.some((t) => t.id === id));
+      shown.forEach((id, i) => {
+        const icon = TOOLBAR_ICONS.find((t) => t.id === id)!;
         const item = el("div", "toolbar-order-item");
-        item.appendChild(checkbox(icon.get, icon.set, host.applyToolbar));
+        item.dataset.id = id;
+        item.appendChild(el("span", "toolbar-order-grip", "⠿"));
+        if (icon.get && icon.set) item.appendChild(checkbox(icon.get, icon.set, host.applyToolbar));
+        else {
+          const always = document.createElement("input");
+          always.type = "checkbox";
+          always.checked = true;
+          always.disabled = true;
+          always.title = "always shown";
+          item.appendChild(always);
+        }
         item.appendChild(el("span", "toolbar-order-label", icon.label));
-        const move = (by: number) => {
-          const j = i + by;
-          const order = host.config.toolbar_order;
-          [order[i], order[j]] = [order[j], order[i]];
-          host.applyToolbar();
-          host.save();
-          renderOrderList();
-        };
         const up = el("button", "toolbar-order-btn");
         up.append(iconEl("arrow-up"));
         up.title = "move up";
         up.disabled = i === 0;
-        up.addEventListener("click", () => move(-1));
+        up.addEventListener("click", () => reorder(id, shown[i - 1]));
         const down = el("button", "toolbar-order-btn");
         down.append(iconEl("arrow-down"));
         down.title = "move down";
-        down.disabled = i === host.config.toolbar_order.length - 1;
-        down.addEventListener("click", () => move(1));
+        down.disabled = i === shown.length - 1;
+        down.addEventListener("click", () => reorder(id, shown[i + 1]));
         item.append(up, down);
         orderList.appendChild(item);
       });
@@ -399,14 +418,6 @@ export function openSettings(host: SettingsHost) {
     renderOrderList();
     body.appendChild(orderList);
 
-    row(
-      "edit/preview toggle icon",
-      checkbox(
-        () => host.config.toolbar_preview,
-        (v) => (host.config.toolbar_preview = v),
-        host.applyToolbar,
-      ),
-    );
 
     // ------------------------------------------------------------- editing
     body = panes.get("editing")!;

@@ -2,9 +2,14 @@
 Categories=Utility;TextEditor;
 {{#if comment}}Comment={{comment}}{{/if}}
 Exec={{exec}} %f
+Actions=new-note;
 MimeType=text/plain;text/markdown;text/x-markdown;
 StartupWMClass=text
 Icon=com.johnathan.text
 Name={{name}}
 Terminal=false
 Type=Application
+
+[Desktop Action new-note]
+Name=New note
+Exec={{exec}} --new-note

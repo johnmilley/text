@@ -23,6 +23,7 @@ import { Editor, type NoteRef } from "./editor";
 import { initMdKeyBar } from "./mdkeybar";
 import { drawIcons, iconEl, setIcon } from "./icons";
 import { onLongPress } from "./longpress";
+import { dragSwap, swapIds, toolbarOrder } from "./toolbar";
 import { FORMAT, footnote, insertPageBreak, type MdAction, TOOLBAR_GROUPS } from "./mdactions";
 import { hideTerminal, initTerminal, newShell, refreshTerminal, showTerminal, terminalOpen } from "./terminal";
 import { paperSize, printDocument, writePdf, writesPdfDirectly } from "./pdfexport";
@@ -2757,6 +2758,7 @@ async function onFsChanged(paths: string[]) {
 // curated shortcuts shown inline on the new-tab page, so they're absorbed
 // passively over time. (action id, label) — combos come from the live config.
 const WELCOME_KEYS: [string, string][] = [
+  ["loose_note", "new note, own window"],
   ["new_note", "new note"],
   ["quick_switch", "quick switch"],
   ["search", "search everywhere"],
@@ -2807,6 +2809,7 @@ async function renderWelcome() {
     b.addEventListener("click", run);
     actions.appendChild(b);
   };
+  if (platform.isTauri && !isPhone()) btn("new note, own window", () => void looseNote());
   if (root) {
     btn("new note", () => void newNote());
     btn("quick note", () => void newDraft());
@@ -2939,6 +2942,19 @@ async function saveAs() {
     updateStatus();
   } catch (err) {
     showIssue(`save as failed: ${err}`, [{ label: "ok", run: hideIssue }]);
+  }
+}
+
+/** A note on its own: a fresh draft in a new window, tied to no folder and
+ * no window that's already open ("save as" gives it a home later). Where
+ * there are no real windows (phone, web) it starts the draft right here. */
+async function looseNote() {
+  if (!platform.isTauri || isPhone()) return newDraft();
+  try {
+    const path = await api.newDraft(`draft ${timestamp().slice(0, 15)}.md`, null);
+    await api.openWindow(null, path);
+  } catch (err) {
+    showIssue(`could not start a new note: ${err}`, [{ label: "ok", run: hideIssue }]);
   }
 }
 
@@ -3903,20 +3919,9 @@ function applyPreviewMode() {
   document.body.classList.toggle("preview-replaces-editor", config.preview_replaces_editor);
 }
 
-/** ids of the reorderable top-bar icons, in the order they should render.
- * Falls back to the built-in order and drops anything unrecognized, so a
- * stale/missing config.toolbar_order (older configs, or a future icon this
- * build doesn't know) never breaks the top bar. */
-const TOOLBAR_ICON_IDS = ["capture", "calendar", "corkboard", "scratchpad", "terminal"] as const;
-function toolbarOrder(): string[] {
-  const known = new Set<string>(TOOLBAR_ICON_IDS);
-  const order = (config.toolbar_order ?? []).filter((id) => known.has(id));
-  for (const id of TOOLBAR_ICON_IDS) if (!order.includes(id)) order.push(id);
-  return order;
-}
-
-/** Show/hide the optional top-bar icons per config, in the configured order;
- * back/forward/writing mode/settings are never optional. The edit/preview icon has its
+/** Show/hide the optional top-bar icons per config, in the configured order
+ * (every icon in the group can be moved; back/forward/writing mode/settings
+ * can't be hidden). The edit/preview icon has its
  * own visibility logic in updateStatus (it also depends on whether the
  * current file is previewable), so just refresh that here. */
 function applyToolbar() {
@@ -3925,8 +3930,8 @@ function applyToolbar() {
   $("#tb-corkboard").hidden = !config.toolbar_corkboard;
   $("#tb-scratchpad").hidden = !config.toolbar_scratchpad;
   $("#tb-terminal").hidden = !config.toolbar_terminal || !platform.isTauri;
-  const writingBtn = $("#tb-writing"); // always last before settings
-  for (const id of toolbarOrder()) writingBtn.before($(`#tb-${id}`));
+  const bar = $("#titlebar-actions");
+  for (const id of toolbarOrder(config.toolbar_order)) bar.appendChild($(`#tb-${id}`));
   updateStatus();
 }
 
@@ -4164,6 +4169,8 @@ const ACTIONS: { id: string; combo: string; what: string; run: () => void }[] = 
   { id: "next_tab", combo: "ctrl+tab", what: "next tab", run: () => void cycleTab(1) },
   { id: "prev_tab", combo: "ctrl+shift+tab", what: "previous tab", run: () => void cycleTab(-1) },
   { id: "new_window", combo: "ctrl+alt+n", what: "new window", run: newWindow },
+  // after new_window so it wins ctrl+alt+n where an old config left new_window there
+  { id: "loose_note", combo: "ctrl+alt+n", what: "new note in its own window (no folder)", run: () => void looseNote() },
   { id: "split", combo: "ctrl+shift+\\", what: "split editor (vertical → horizontal → off)", run: () => void cycleSplit() },
   { id: "preview", combo: "ctrl+shift+m", what: "markdown preview (rendered, beside the editor)", run: togglePreview },
   { id: "live_preview", combo: "ctrl+shift+l", what: "live preview (hide markdown syntax off the cursor line)", run: toggleLivePreview },
@@ -4517,6 +4524,14 @@ async function init() {
   $("#tb-back").addEventListener("click", goBack);
   $("#tb-fwd").addEventListener("click", goForward);
   $("#tb-editview").addEventListener("click", togglePreview);
+  $("#tb-loose-note").addEventListener("click", () => void looseNote());
+  // drag a top-bar icon onto another to swap them
+  dragSwap($("#titlebar-actions"), "button", (from, to) => {
+    config.toolbar_order = toolbarOrder(config.toolbar_order);
+    swapIds(config.toolbar_order, from.id.replace(/^tb-/, ""), to.id.replace(/^tb-/, ""));
+    applyToolbar();
+    scheduleConfigSave();
+  });
   $("#tb-capture").addEventListener("click", () => void quickCapture());
   $("#tb-calendar").addEventListener("click", () => ACTIONS.find((a) => a.id === "calendar")?.run());
   $("#tb-corkboard").addEventListener("click", () => ACTIONS.find((a) => a.id === "corkboard")?.run());
@@ -4701,7 +4716,16 @@ async function init() {
   const params = await api.windowInitParams().catch(() => null);
   // `text <file>`, "open with…", a detached loose tab: that file and nothing
   // else. No folder is opened or adopted.
-  if (params?.file && !params.root) {
+  // `text --new-note` / the launcher's "New note": a fresh draft, no folder
+  if (params?.draft) {
+    oneOff = true;
+    try {
+      const path = await api.newDraft(`draft ${timestamp().slice(0, 15)}.md`, null);
+      await openFile(path);
+    } catch (err) {
+      showIssue(`could not start a new note: ${err}`, [{ label: "ok", run: hideIssue }]);
+    }
+  } else if (params?.file && !params.root) {
     oneOff = true;
     await api.createFile(params.file).catch(() => {}); // `text newnote.md`
     await openFile(params.file);

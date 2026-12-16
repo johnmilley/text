@@ -72,7 +72,7 @@ export const defaultConfig = (): Config => ({
   toolbar_scratchpad: true,
   toolbar_terminal: false,
   toolbar_preview: true,
-  toolbar_order: ["capture", "calendar", "corkboard", "scratchpad"],
+  toolbar_order: ["loose-note", "editview", "capture", "calendar", "corkboard", "scratchpad", "terminal", "writing", "settings"],
   keys: defaultKeys(),
 });
 
