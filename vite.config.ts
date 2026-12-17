@@ -60,7 +60,9 @@ export default defineConfig(async () => ({
   server: {
     port: 1420,
     strictPort: true,
-    host: host || false,
+    // an explicit IPv4 address: "localhost" can resolve to ::1 only, and the
+    // app's web view then finds nothing at the devUrl
+    host: host || "127.0.0.1",
     hmr: host
       ? {
           protocol: "ws",
