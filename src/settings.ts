@@ -47,7 +47,8 @@ export interface SettingsHost {
   openConfigFile(): void;
   /** current editor-font display label ("theme default", "Inter", …) */
   fontLabel(): string;
-  actions: { id: string; combo: string; what: string }[];
+  /** in display order; `section` heads each run of rows */
+  actions: { id: string; combo: string; what: string; section?: string }[];
   effectiveCombo(id: string): string;
   /** combo = null resets the action to its default */
   setKey(id: string, combo: string | null): void;
@@ -596,7 +597,12 @@ export function openSettings(host: SettingsHost) {
       window.addEventListener("keydown", onKey, true);
     };
 
+    let keySection: string | undefined;
     for (const a of host.actions) {
+      if (a.section && a.section !== keySection) {
+        keySection = a.section;
+        body.appendChild(el("div", "settings-keys-section", keySection));
+      }
       const wrap = el("span", "set-key");
       const kbd = el("kbd");
       kbd.addEventListener("click", () => captureFor(a.id, kbd));

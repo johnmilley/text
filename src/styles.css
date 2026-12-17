@@ -1631,6 +1631,16 @@ body.tree-dragging * {
   text-align: center;
   font-family: var(--font-editor);
 }
+.settings-keys-section {
+  margin: 14px 0 4px;
+  padding-bottom: 3px;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.78em;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--fg-muted);
+}
 .set-key {
   display: inline-flex;
   align-items: center;
@@ -1673,31 +1683,66 @@ body.tree-dragging * {
   text-align: right;
 }
 
-/* keyboard shortcuts modal */
-.keys-grid {
-  overflow-y: auto;
-  padding: 6px 12px 12px;
-  display: grid;
-  grid-template-columns: auto 1fr;
-  column-gap: 18px;
-  row-gap: 3px;
-  align-content: start;
+/* keyboard shortcuts modal (Ctrl+/): sections flow into two columns when
+   there's room, each a small key | description grid */
+.modal-box.keys-box {
+  width: min(920px, 92vw);
+  max-height: 76vh;
+  margin-top: 8vh;
 }
-.keys-grid .keys-section {
-  grid-column: 1 / -1;
-  color: var(--fg-muted);
-  margin: 10px 0 2px;
+.keys-cols {
+  overflow-y: auto;
+  padding: 2px 16px 8px;
+  columns: 2 380px;
+  column-gap: 32px;
+}
+.keys-block {
+  break-inside: avoid;
+  margin: 0 0 14px;
+}
+.keys-block h3 {
+  margin: 6px 0 6px;
+  padding-bottom: 3px;
   border-bottom: 1px solid var(--border);
-  padding-bottom: 2px;
+  font-size: 0.78em;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--fg-muted);
+}
+.keys-grid {
+  display: grid;
+  grid-template-columns: minmax(9.5em, auto) 1fr;
+  column-gap: 14px;
+  row-gap: 4px;
+  align-items: baseline;
 }
 .keys-grid kbd {
   font-family: var(--font-editor);
+  font-size: 0.88em;
   background: var(--bg);
   border: 1px solid var(--border);
+  border-bottom-width: 2px;
   border-radius: 4px;
   padding: 0 6px;
   white-space: nowrap;
   justify-self: start;
+}
+.keys-grid span {
+  color: var(--fg);
+}
+.keys-none,
+.keys-foot {
+  color: var(--fg-muted);
+  font-size: 0.85em;
+}
+.keys-none {
+  padding: 16px 0;
+  text-align: center;
+}
+.keys-foot {
+  padding: 6px 16px 10px;
+  border-top: 1px solid var(--border);
 }
 
 /* ------------------------------------------------- markdown line styles */
@@ -2506,13 +2551,47 @@ span.cork-crumb {
 /* fullscreen writing: chrome gone, centered column, larger type; the issue
    bar stays — save conflicts matter even here */
 
-body.writing #titlebar,
 body.writing #tabbar,
 body.writing #pane2-bar,
-body.writing #formatbar,
 body.writing #statusbar,
 body.writing .grip {
   display: none !important;
+}
+/* the top bar (and the format toolbar, when it's on) float over the page
+   and only show while the mouse is moving; they fade back out once it rests
+   (see wakeWritingChrome in main.ts). The window buttons stay put away. */
+body.writing #titlebar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 45;
+}
+body.writing #formatbar:not([hidden]) {
+  position: fixed;
+  top: max(30px, var(--btn));
+  left: 0;
+  right: 0;
+  z-index: 45;
+}
+body.writing #titlebar,
+body.writing #formatbar {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.6s ease;
+}
+body.writing.writing-chrome #titlebar,
+body.writing.writing-chrome #formatbar {
+  opacity: 1;
+  pointer-events: auto;
+  transition: opacity 0.15s ease;
+}
+body.writing #titlebar-buttons {
+  display: none;
+}
+/* the toolbar's own write button is the way out while it shows */
+body.writing.writing-chrome #writing-exit {
+  display: none;
 }
 /* the file sidebar hides unless "keep the sidebar" is on */
 body.writing:not(.writing-sidebar) #sidebar,

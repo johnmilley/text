@@ -434,7 +434,8 @@ export class Editor {
             return true;
           },
         },
-        ...defaultKeymap,
+        // minus Mod-/ (toggle comment): Ctrl+/ is the app's shortcut sheet
+        ...defaultKeymap.filter((b) => b.key !== "Mod-/"),
         ...historyKeymap,
         ...searchKeymap,
         ...foldKeymap,

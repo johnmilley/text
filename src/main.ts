@@ -3664,8 +3664,37 @@ function applyWriting() {
   editor2?.setTypewriter(tw, anchor);
 }
 
+// In writing mode the toolbar floats over the page and shows only while the
+// mouse moves, fading out once it rests (unless the pointer is on it).
+const WRITING_CHROME_IDLE_MS = 1800;
+let writingChromeTimer: number | undefined;
+let lastPointer = { x: -1, y: -1 };
+
+function hideWritingChrome() {
+  window.clearTimeout(writingChromeTimer);
+  writingChromeTimer = undefined;
+  // keep it up while the pointer rests on it, or a toolbar button has focus
+  const onBar = document.querySelector("#titlebar:hover, #formatbar:hover, #titlebar:focus-within, #formatbar:focus-within");
+  if (writing && onBar) {
+    writingChromeTimer = window.setTimeout(hideWritingChrome, WRITING_CHROME_IDLE_MS);
+    return;
+  }
+  document.body.classList.remove("writing-chrome");
+}
+
+function wakeWritingChrome(e: MouseEvent) {
+  if (!writing) return;
+  // a scroll under a still mouse can fire mousemove too: only real movement counts
+  if (e.clientX === lastPointer.x && e.clientY === lastPointer.y) return;
+  lastPointer = { x: e.clientX, y: e.clientY };
+  document.body.classList.add("writing-chrome");
+  window.clearTimeout(writingChromeTimer);
+  writingChromeTimer = window.setTimeout(hideWritingChrome, WRITING_CHROME_IDLE_MS);
+}
+
 async function toggleWriting() {
   writing = !writing;
+  if (!writing) hideWritingChrome();
   // nothing to write in yet: start something
   if (writing && !currentPath && !inPane2()) await newDraft();
   if (writing && previewOn()) setPreview(false);
@@ -3970,7 +3999,10 @@ function openSettingsPanel() {
     fontLabel: () =>
       EDITOR_FONTS.find((f) => f.stack === config.editor_font)?.label ??
       (config.editor_font ? "custom" : "theme default"),
-    actions: ACTIONS.map(({ id, combo, what }) => ({ id, combo, what })),
+    // grouped in sheet order, each carrying its section title
+    actions: SHORTCUT_GROUPS.flatMap(([gid, section]) =>
+      ACTIONS.filter((a) => (a.group ?? "more") === gid).map(({ id, combo, what }) => ({ id, combo, what, section })),
+    ),
     effectiveCombo: (id) => effectiveCombo(ACTIONS.find((a) => a.id === id)!),
     setKey: (id, combo) => {
       if (combo === null) delete config.keys[id];
@@ -4141,54 +4173,68 @@ async function switchFolder() {
 
 // ---------------------------------------------------------------- keybindings
 
+/** Sections of the shortcut sheet (Ctrl+/) and the settings shortcuts tab,
+ * in display order. Mod commands without a group land in "more". */
+const SHORTCUT_GROUPS = [
+  ["notes", "notes & files"],
+  ["go", "find & jump"],
+  ["format", "formatting"],
+  ["edit", "editing"],
+  ["view", "view"],
+  ["layout", "tabs, panes & windows"],
+  ["app", "settings & help"],
+  ["more", "more (mods)"],
+] as const;
+type ShortcutGroup = (typeof SHORTCUT_GROUPS)[number][0];
+
 /** App-level actions, their default combos, and help descriptions. The
  * effective combo comes from config.toml's [keys] (documented there). */
-const ACTIONS: { id: string; combo: string; what: string; run: () => void }[] = [
-  { id: "quick_switch", combo: "ctrl+p", what: "quick switch / new note", run: () => void quickSwitch() },
-  { id: "command_palette", combo: "ctrl+shift+p", what: "command palette (all commands)", run: () => void quickSwitch(">") },
-  { id: "outline", combo: "alt+g", what: "outline — jump to a heading", run: () => void quickSwitch("#") },
-  { id: "new_note", combo: "ctrl+n", what: "new note", run: () => void newNote() },
-  { id: "new_draft", combo: "alt+n", what: "quick note — start writing, name it later", run: () => void newDraft() },
-  { id: "save_as", combo: "shift+alt+s", what: "save as… (gives a draft its name and place)", run: () => void saveAs() },
-  { id: "quick_capture", combo: "ctrl+shift+j", what: "quick capture into today's daily note", run: () => void quickCapture() },
-  { id: "scratchpad", combo: "alt+s", what: "scratchpad (quick text, file it properly later)", run: openScratchpad },
-  { id: "new_folder", combo: "ctrl+shift+n", what: "new folder", run: () => void newFolder() },
-  { id: "open_folder", combo: "ctrl+o", what: "open / switch folder…", run: () => void switchFolder() },
-  { id: "open_file", combo: "alt+o", what: "open a single file", run: () => void openLooseFile() },
-  { id: "switch_folder", combo: "ctrl+shift+o", what: "switch between recent folders", run: () => void switchFolder() },
-  { id: "search", combo: "ctrl+shift+f", what: "search everywhere", run: () => showPane("search") },
-  { id: "backlinks", combo: "ctrl+shift+b", what: "backlinks", run: () => showPane("links") },
-  { id: "theme", combo: "ctrl+shift+t", what: "switch theme", run: () => void pickTheme() },
-  { id: "editor_font", combo: "ctrl+shift+e", what: "editor font", run: () => void pickEditorFont() },
-  { id: "config", combo: "ctrl+,", what: "settings", run: () => openSettingsPanel() },
-  { id: "shortcuts", combo: "ctrl+/", what: "this list", run: () => showShortcuts() },
-  { id: "toggle_sidebar", combo: "ctrl+\\", what: "toggle sidebar", run: () => toggleSidebar() },
+const ACTIONS: { id: string; group?: ShortcutGroup; combo: string; what: string; run: () => void }[] = [
+  { id: "quick_switch", group: "go", combo: "ctrl+p", what: "quick switch / new note", run: () => void quickSwitch() },
+  { id: "command_palette", group: "go", combo: "ctrl+shift+p", what: "command palette (all commands)", run: () => void quickSwitch(">") },
+  { id: "outline", group: "go", combo: "alt+g", what: "outline — jump to a heading", run: () => void quickSwitch("#") },
+  { id: "new_note", group: "notes", combo: "ctrl+n", what: "new note", run: () => void newNote() },
+  { id: "new_draft", group: "notes", combo: "alt+n", what: "quick note — start writing, name it later", run: () => void newDraft() },
+  { id: "save_as", group: "notes", combo: "shift+alt+s", what: "save as… (gives a draft its name and place)", run: () => void saveAs() },
+  { id: "quick_capture", group: "notes", combo: "ctrl+shift+j", what: "quick capture into today's daily note", run: () => void quickCapture() },
+  { id: "scratchpad", group: "notes", combo: "alt+s", what: "scratchpad (quick text, file it properly later)", run: openScratchpad },
+  { id: "new_folder", group: "notes", combo: "ctrl+shift+n", what: "new folder", run: () => void newFolder() },
+  { id: "open_folder", group: "notes", combo: "ctrl+o", what: "open / switch folder…", run: () => void switchFolder() },
+  { id: "open_file", group: "notes", combo: "alt+o", what: "open a single file", run: () => void openLooseFile() },
+  { id: "switch_folder", group: "notes", combo: "ctrl+shift+o", what: "switch between recent folders", run: () => void switchFolder() },
+  { id: "search", group: "go", combo: "ctrl+shift+f", what: "search everywhere", run: () => showPane("search") },
+  { id: "backlinks", group: "go", combo: "ctrl+shift+b", what: "backlinks", run: () => showPane("links") },
+  { id: "theme", group: "view", combo: "ctrl+shift+t", what: "switch theme", run: () => void pickTheme() },
+  { id: "editor_font", group: "view", combo: "ctrl+shift+e", what: "editor font", run: () => void pickEditorFont() },
+  { id: "config", group: "app", combo: "ctrl+,", what: "settings", run: () => openSettingsPanel() },
+  { id: "shortcuts", group: "app", combo: "ctrl+/", what: "this list", run: () => showShortcuts() },
+  { id: "toggle_sidebar", group: "layout", combo: "ctrl+\\", what: "toggle sidebar", run: () => toggleSidebar() },
   // tab commands act on whichever pane has focus (each has its own strip)
-  { id: "new_tab", combo: "ctrl+t", what: "new tab", run: () => void (inPane2() ? newPane2Tab() : newTab()) },
-  { id: "close_tab", combo: "ctrl+w", what: "close tab", run: () => void (inPane2() ? closePane2Tab(pane2Active) : closeTab(active)) },
-  { id: "next_tab", combo: "ctrl+tab", what: "next tab", run: () => void cycleTab(1) },
-  { id: "prev_tab", combo: "ctrl+shift+tab", what: "previous tab", run: () => void cycleTab(-1) },
-  { id: "new_window", combo: "ctrl+alt+n", what: "new window", run: newWindow },
+  { id: "new_tab", group: "layout", combo: "ctrl+t", what: "new tab", run: () => void (inPane2() ? newPane2Tab() : newTab()) },
+  { id: "close_tab", group: "layout", combo: "ctrl+w", what: "close tab", run: () => void (inPane2() ? closePane2Tab(pane2Active) : closeTab(active)) },
+  { id: "next_tab", group: "layout", combo: "ctrl+tab", what: "next tab", run: () => void cycleTab(1) },
+  { id: "prev_tab", group: "layout", combo: "ctrl+shift+tab", what: "previous tab", run: () => void cycleTab(-1) },
+  { id: "new_window", group: "layout", combo: "ctrl+alt+n", what: "new window", run: newWindow },
   // after new_window so it wins ctrl+alt+n where an old config left new_window there
-  { id: "loose_note", combo: "ctrl+alt+n", what: "new note in its own window (no folder)", run: () => void looseNote() },
-  { id: "split", combo: "ctrl+shift+\\", what: "split editor (vertical → horizontal → off)", run: () => void cycleSplit() },
-  { id: "preview", combo: "ctrl+shift+m", what: "markdown preview (rendered, beside the editor)", run: togglePreview },
-  { id: "live_preview", combo: "ctrl+shift+l", what: "live preview (hide markdown syntax off the cursor line)", run: toggleLivePreview },
-  { id: "status_bar", combo: "", what: "status bar (words / characters / line:col)", run: toggleStatusBar },
-  { id: "file_history", combo: "ctrl+shift+h", what: "file history — restore an earlier version", run: () => void fileHistory() },
-  { id: "nav_back", combo: "ctrl+[", what: "back through opened files", run: () => goBack() },
-  { id: "nav_forward", combo: "ctrl+]", what: "forward through opened files", run: () => goForward() },
-  { id: "focus_tree", combo: "ctrl+e", what: "focus file tree (arrows move, enter opens, esc returns)", run: focusTree },
-  { id: "move_file", combo: "ctrl+m", what: "move the selected file/folder to another folder", run: moveSelected },
-  { id: "writing_mode", combo: "alt+z", what: "writing mode — just the words (also F11)", run: () => void toggleWriting() },
-  { id: "footnote", combo: "ctrl+alt+f", what: "footnote — add one, or jump back from its entry", run: () => format(footnote) },
-  { id: "page_break", combo: "ctrl+alt+enter", what: "page break (for PDF and print)", run: () => format(insertPageBreak) },
-  { id: "format_toolbar", combo: "", what: "format toolbar (markdown buttons above the editor)", run: toggleFormatBar },
-  { id: "file_format", combo: "", what: "encoding and line endings…", run: () => void pickFormat() },
+  { id: "loose_note", group: "notes", combo: "ctrl+alt+n", what: "new note in its own window (no folder)", run: () => void looseNote() },
+  { id: "split", group: "layout", combo: "ctrl+shift+\\", what: "split editor (vertical → horizontal → off)", run: () => void cycleSplit() },
+  { id: "preview", group: "view", combo: "ctrl+shift+m", what: "markdown preview (rendered, beside the editor)", run: togglePreview },
+  { id: "live_preview", group: "view", combo: "ctrl+shift+l", what: "live preview (hide markdown syntax off the cursor line)", run: toggleLivePreview },
+  { id: "status_bar", group: "view", combo: "", what: "status bar (words / characters / line:col)", run: toggleStatusBar },
+  { id: "file_history", group: "notes", combo: "ctrl+shift+h", what: "file history — restore an earlier version", run: () => void fileHistory() },
+  { id: "nav_back", group: "go", combo: "ctrl+[", what: "back through opened files", run: () => goBack() },
+  { id: "nav_forward", group: "go", combo: "ctrl+]", what: "forward through opened files", run: () => goForward() },
+  { id: "focus_tree", group: "go", combo: "ctrl+e", what: "focus file tree (arrows move, enter opens, esc returns)", run: focusTree },
+  { id: "move_file", group: "notes", combo: "ctrl+m", what: "move the selected file/folder to another folder", run: moveSelected },
+  { id: "writing_mode", group: "view", combo: "alt+z", what: "writing mode — just the words (also F11)", run: () => void toggleWriting() },
+  { id: "footnote", group: "format", combo: "ctrl+alt+f", what: "footnote — add one, or jump back from its entry", run: () => format(footnote) },
+  { id: "page_break", group: "format", combo: "ctrl+alt+enter", what: "page break (for PDF and print)", run: () => format(insertPageBreak) },
+  { id: "format_toolbar", group: "view", combo: "", what: "format toolbar (markdown buttons above the editor)", run: toggleFormatBar },
+  { id: "file_format", group: "notes", combo: "", what: "encoding and line endings…", run: () => void pickFormat() },
   ...(platform.isTauri
     ? [
-        { id: "terminal", combo: "ctrl+`", what: "terminal panel", run: toggleTerminal },
-        { id: "open_terminal", combo: "ctrl+shift+`", what: "open in your terminal app", run: () => void openTerminalApp() },
+        { id: "terminal", group: "layout" as const, combo: "ctrl+`", what: "terminal panel", run: toggleTerminal },
+        { id: "open_terminal", group: "layout" as const, combo: "ctrl+shift+`", what: "open in your terminal app", run: () => void openTerminalApp() },
       ]
     : []),
 ];
@@ -4250,74 +4296,110 @@ const prettyCombo = (combo: string) =>
 
 // ---------------------------------------------------------------- shortcuts help
 
-const SHORTCUTS: [string, [string, string][]][] = [
-  [
-    "editing",
-    [
-      ["Ctrl+S", "save (autosave is on anyway)"],
-      ["Ctrl+B", "bold"],
-      ["Ctrl+I", "italic"],
-      ["Ctrl+Shift+X", "strikethrough"],
-      ["Ctrl+K", "insert markdown link"],
-      ["` with text selected", "wrap as inline code"],
-      ["Ctrl+1 … Ctrl+6", "heading level 1–6 (repeat to clear)"],
-      ["Ctrl+Shift+Enter", "open a blank line above"],
-      ["Ctrl+F", "find in note"],
-      ["click a [ ]", "toggle checkbox"],
-      ["Tab / Shift+Tab", "table: next / previous cell (auto-formats)"],
-      ["Enter", "table: row below (on an empty last row: leave the table)"],
-    ],
+/** Fixed keys (not rebindable) that join the app actions in their sections. */
+const FIXED_SHORTCUTS: Partial<Record<ShortcutGroup, [string, string][]>> = {
+  format: [
+    ["Ctrl+B", "bold"],
+    ["Ctrl+I", "italic"],
+    ["Ctrl+Shift+X", "strikethrough"],
+    ["Ctrl+K", "insert markdown link"],
+    ["` with text selected", "wrap as inline code"],
+    ["Ctrl+1 … Ctrl+6", "heading level 1–6 (repeat to clear)"],
   ],
-  [
-    "navigation",
-    [
-      isMac
-        ? ["Cmd+[ / Cmd+]", "back / forward through opened files"]
-        : ["Ctrl+[ / Ctrl+]  or  Alt+← / Alt+→", "back / forward through opened files"],
-      ["Ctrl+Enter", "open wikilink under cursor"],
-      ["Ctrl+click", "follow wikilink, or open URL in browser"],
-    ],
+  edit: [
+    ["Ctrl+S", "save (autosave is on anyway)"],
+    ["Ctrl+F", "find in note"],
+    ["Ctrl+Shift+Enter", "open a blank line above"],
+    ["click a [ ]", "toggle checkbox"],
+    ["Tab / Shift+Tab", "table: next / previous cell (auto-formats)"],
+    ["Enter", "table: row below (on an empty last row: leave the table)"],
   ],
-  [
-    "view",
-    [
-      ["Ctrl+= / Ctrl+-", "editor font size — zooms instead while viewing an image or PDF"],
-      ["Ctrl+Shift+= / Ctrl+Shift+-", "UI font size"],
-      ["Ctrl+0", "reset font sizes (or image/PDF zoom)"],
-    ],
+  go: [
+    ["Ctrl+Enter", "open wikilink under cursor"],
+    ["Ctrl+click", "follow wikilink, or open URL in browser"],
+    ...(isMac ? [] : ([["Alt+← / Alt+→", "back / forward through opened files"]] as [string, string][])),
   ],
-];
+  view: [
+    ["Ctrl+= / Ctrl+-", "editor font size (zooms an image or PDF instead)"],
+    ["Ctrl+Shift+= / Ctrl+Shift+-", "UI font size"],
+    ["Ctrl+0", "reset font sizes (or image/PDF zoom)"],
+  ],
+};
+
+/** Mac shows Cmd/Option where the fixed list says Ctrl/Alt. */
+const macKeys = (combo: string) =>
+  isMac ? combo.replace(/\bCtrl\b/g, "Cmd").replace(/\bAlt\b/g, "Option") : combo;
+
+/** Every shortcut that has a key, by section: rebindable app actions first
+ * (live [keys] config), then that section's fixed keys. Unbound commands are
+ * left out here — they're in the command palette and settings → shortcuts. */
+function shortcutSections(): { title: string; rows: [string, string][] }[] {
+  return SHORTCUT_GROUPS.map(([id, title]) => ({
+    title,
+    rows: [
+      ...ACTIONS.filter((a) => (a.group ?? "more") === id && effectiveCombo(a)).map(
+        (a): [string, string] => [prettyCombo(effectiveCombo(a)), a.what],
+      ),
+      ...(FIXED_SHORTCUTS[id] ?? []).map(([k, w]): [string, string] => [macKeys(k), w]),
+    ],
+  })).filter((sec) => sec.rows.length);
+}
 
 function showShortcuts() {
-  // the app section reflects the live [keys] config; the rest is fixed
-  const app: [string, string][] = ACTIONS.map((a) => [
-    prettyCombo(effectiveCombo(a)) || "—",
-    a.what,
-  ]);
   infoBox((box) => {
-    const caption = document.createElement("div");
-    caption.className = "modal-caption";
-    caption.textContent = "keyboard shortcuts";
-    const grid = document.createElement("div");
-    grid.className = "keys-grid";
-    const sections: [string, [string, string][]][] = [
-      ["app (rebindable in config)", app],
-      ...SHORTCUTS,
-    ];
-    for (const [section, keys] of sections) {
-      const head = document.createElement("div");
-      head.className = "keys-section";
-      head.textContent = section;
-      grid.appendChild(head);
-      for (const [combo, what] of keys) {
-        const kbd = document.createElement("kbd");
-        kbd.textContent = combo;
-        const desc = document.createElement("span");
-        desc.textContent = what;
-        grid.append(kbd, desc);
+    box.classList.add("keys-box");
+    const filter = document.createElement("input");
+    filter.className = "modal-input";
+    filter.placeholder = "keyboard shortcuts — type to filter…";
+    filter.spellcheck = false;
+    const cols = document.createElement("div");
+    cols.className = "keys-cols";
+    const foot = document.createElement("div");
+    foot.className = "keys-foot";
+    foot.textContent = `change any of these in settings → shortcuts (${prettyCombo("ctrl+,")})`;
+
+    const render = () => {
+      const q = filter.value.trim().toLowerCase();
+      cols.replaceChildren();
+      for (const sec of shortcutSections()) {
+        const rows = q
+          ? sec.rows.filter(([k, w]) => `${k} ${w} ${sec.title}`.toLowerCase().includes(q))
+          : sec.rows;
+        if (!rows.length) continue;
+        const block = document.createElement("section");
+        block.className = "keys-block";
+        const head = document.createElement("h3");
+        head.textContent = sec.title;
+        const grid = document.createElement("div");
+        grid.className = "keys-grid";
+        for (const [combo, what] of rows) {
+          const kbd = document.createElement("kbd");
+          kbd.textContent = combo;
+          const desc = document.createElement("span");
+          desc.textContent = what;
+          grid.append(kbd, desc);
+        }
+        block.append(head, grid);
+        cols.appendChild(block);
       }
-    }
-    box.append(caption, grid);
+      if (!cols.childElementCount) {
+        const none = document.createElement("div");
+        none.className = "keys-none";
+        none.textContent = "no matching shortcuts";
+        cols.appendChild(none);
+      }
+    };
+    filter.addEventListener("input", render);
+    filter.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && filter.value) {
+        e.stopPropagation();
+        filter.value = "";
+        render();
+      }
+    });
+    render();
+    box.append(filter, cols, foot);
+    filter.focus();
   });
 }
 
@@ -4538,6 +4620,7 @@ async function init() {
   $("#tb-scratchpad").addEventListener("click", () => openScratchpad());
   $("#tb-terminal").addEventListener("click", toggleTerminal);
   $("#tb-writing").addEventListener("click", () => void toggleWriting());
+  document.addEventListener("mousemove", wakeWritingChrome, { passive: true });
   $("#writing-exit").addEventListener("click", () => void toggleWriting());
   $("#sb-mode").addEventListener("click", toggleLivePreview);
   $("#sb-format").addEventListener("click", () => void pickFormat());

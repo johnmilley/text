@@ -110,7 +110,7 @@ const notHidden = "** stays visible in code **";
     sidebar_width: 240,
     sidebar_right: false,
     writing_sidebar: false,
-    writing_typewriter: true,
+    writing_typewriter: false,
     typewriter_anchor: "top",
     spellcheck: false,
     live_preview: true,
