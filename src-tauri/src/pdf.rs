@@ -9,19 +9,57 @@
 //! GTK print dialog (CUPS printers) in front of it; `window.print()` there
 //! would print the whole app window rather than the document.
 
-/// Lay out `html` (self-contained) on `paper` ("letter" or "a4") into `dest`.
+/// Page margin when the frontend doesn't name one.
+const DEFAULT_MARGIN_MM: f64 = 20.0;
+
+/// Lay out `html` (self-contained) on `paper` ("letter" or "a4") into `dest`,
+/// with `margin` millimetres all round.
 #[tauri::command]
 pub async fn export_pdf(
     app: tauri::AppHandle,
     html: String,
     dest: String,
     paper: String,
+    margin: Option<f64>,
+) -> Result<(), String> {
+    write_pdf(&app, html, dest, paper, margin.unwrap_or(DEFAULT_MARGIN_MM)).await
+}
+
+/// The PDF `export_pdf` would write, as bytes, for the export preview.
+#[tauri::command]
+pub async fn preview_pdf(
+    app: tauri::AppHandle,
+    html: String,
+    paper: String,
+    margin: Option<f64>,
+) -> Result<tauri::ipc::Response, String> {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let dest = std::env::temp_dir().join(format!(
+        "text-preview-{}-{}.pdf",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let dest_str = dest.to_string_lossy().into_owned();
+    let margin = margin.unwrap_or(DEFAULT_MARGIN_MM);
+    let written = write_pdf(&app, html, dest_str, paper, margin).await;
+    let bytes = written.and_then(|()| std::fs::read(&dest).map_err(|e| e.to_string()));
+    let _ = std::fs::remove_file(&dest);
+    bytes.map(tauri::ipc::Response::new)
+}
+
+async fn write_pdf(
+    app: &tauri::AppHandle,
+    html: String,
+    dest: String,
+    paper: String,
+    margin: f64,
 ) -> Result<(), String> {
     #[cfg(target_os = "linux")]
     {
         let (tx, rx) = std::sync::mpsc::channel();
         let target = dest.clone();
-        app.run_on_main_thread(move || linux::print(&html, &target, &paper, tx))
+        app.run_on_main_thread(move || linux::print(&html, &target, &paper, margin, tx))
             .map_err(|e| e.to_string())?;
         let result = tauri::async_runtime::spawn_blocking(move || {
             rx.recv_timeout(std::time::Duration::from_secs(120))
@@ -37,7 +75,7 @@ pub async fn export_pdf(
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = (app, html, dest, paper);
+        let _ = (app, html, dest, paper, margin);
         Err("direct PDF export is not available on this platform".into())
     }
 }
@@ -49,6 +87,7 @@ pub async fn print_html(
     window: tauri::WebviewWindow,
     html: String,
     paper: String,
+    margin: Option<f64>,
 ) -> Result<bool, String> {
     #[cfg(target_os = "linux")]
     {
@@ -56,7 +95,8 @@ pub async fn print_html(
         let main = window.clone();
         window
             .run_on_main_thread(move || {
-                linux::print_dialog(&html, &paper, main.gtk_window().ok(), tx)
+                let margin = margin.unwrap_or(DEFAULT_MARGIN_MM);
+                linux::print_dialog(&html, &paper, margin, main.gtk_window().ok(), tx)
             })
             .map_err(|e| e.to_string())?;
         tauri::async_runtime::spawn_blocking(move || {
@@ -68,7 +108,7 @@ pub async fn print_html(
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = (window, html, paper);
+        let _ = (window, html, paper, margin);
         Err("native printing is not available on this platform".into())
     }
 }
@@ -83,8 +123,6 @@ mod linux {
         LoadEvent, PrintOperation, PrintOperationExt, PrintOperationResponse, SettingsExt, WebView, WebViewExt,
     };
 
-    const MARGIN_MM: f64 = 20.0;
-
     /// What has to outlive the asynchronous print; dropped when it finishes.
     type Job = Rc<RefCell<Option<(WebView, Option<PrintOperation>)>>>;
 
@@ -98,14 +136,14 @@ mod linux {
         view
     }
 
-    fn page_setup(paper: &str) -> gtk::PageSetup {
+    fn page_setup(paper: &str, margin_mm: f64) -> gtk::PageSetup {
         let page = gtk::PageSetup::new();
         let name = if paper == "a4" { "iso_a4" } else { "na_letter" };
         page.set_paper_size_and_default_margins(&gtk::PaperSize::new(Some(name)));
-        page.set_top_margin(MARGIN_MM, gtk::Unit::Mm);
-        page.set_bottom_margin(MARGIN_MM, gtk::Unit::Mm);
-        page.set_left_margin(MARGIN_MM, gtk::Unit::Mm);
-        page.set_right_margin(MARGIN_MM, gtk::Unit::Mm);
+        page.set_top_margin(margin_mm, gtk::Unit::Mm);
+        page.set_bottom_margin(margin_mm, gtk::Unit::Mm);
+        page.set_left_margin(margin_mm, gtk::Unit::Mm);
+        page.set_right_margin(margin_mm, gtk::Unit::Mm);
         page
     }
 
@@ -117,11 +155,12 @@ mod linux {
     pub fn print_dialog(
         html: &str,
         paper: &str,
+        margin_mm: f64,
         parent: Option<gtk::ApplicationWindow>,
         done: Sender<Result<bool, String>>,
     ) {
         let view = layout_view();
-        let page = page_setup(paper);
+        let page = page_setup(paper, margin_mm);
         let job: Job = Rc::new(RefCell::new(Some((view.clone(), None))));
         view.connect_load_changed(move |view, event| {
             if event != LoadEvent::Finished {
@@ -166,7 +205,7 @@ mod linux {
         view.load_html(html, None);
     }
 
-    pub fn print(html: &str, dest: &str, paper: &str, done: Sender<Result<(), String>>) {
+    pub fn print(html: &str, dest: &str, paper: &str, margin_mm: f64, done: Sender<Result<(), String>>) {
         let view = layout_view();
 
         let uri = match glib::filename_to_uri(dest, None) {
@@ -179,7 +218,7 @@ mod linux {
         options.set("output-uri", Some(uri.as_str()));
         options.set("output-file-format", Some("pdf"));
 
-        let page = page_setup(paper);
+        let page = page_setup(paper, margin_mm);
 
         let job: Job = Rc::new(RefCell::new(Some((view.clone(), None))));
         view.connect_load_changed(move |view, event| {

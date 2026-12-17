@@ -171,7 +171,8 @@ export interface TextAPI {
     /** Close the modal opened via info/confirm/prompt. */
     close(): void;
     /**
-     * Turn a self-contained HTML document into a PDF. On Linux this asks where
+     * Turn a self-contained HTML document into a PDF, after a preview with page
+     * options (from which the user may print instead). On Linux this asks where
      * to save and writes the file; elsewhere it opens the print dialog, which
      * offers "Save as PDF". `near` (a note path) sets where the dialog starts.
      * Resolves to a line describing what happened, or `null` if cancelled.
@@ -182,8 +183,8 @@ export interface TextAPI {
       opts?: { near?: string; paper?: "letter" | "a4" },
     ): Promise<string | null>;
     /**
-     * Print a self-contained HTML document on a printer, through the system
-     * print dialog. Resolves to a line describing what happened, or `null` if
+     * Print a self-contained HTML document on a printer: the preview sheet,
+     * then the system print dialog. Resolves to a line describing what happened, or `null` if
      * the user cancelled (where the platform reports it).
      */
     print(html: string, opts?: { paper?: "letter" | "a4" }): Promise<string | null>;

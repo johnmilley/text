@@ -344,11 +344,14 @@ export const openTerminal = (dir: string, terminal: string) =>
   invoke<void>("open_terminal", { dir, terminal });
 
 /** Linux desktop only: lay `html` out straight into a PDF file. */
-export const exportPdf = (html: string, dest: string, paper: string) =>
-  invoke<void>("export_pdf", { html, dest, paper });
+export const exportPdf = (html: string, dest: string, paper: string, margin?: number) =>
+  invoke<void>("export_pdf", { html, dest, paper, margin });
 /** Linux desktop: the GTK print dialog for a document. `false` if cancelled. */
-export const printHtml = (html: string, paper: string) =>
-  invoke<boolean>("print_html", { html, paper });
+export const printHtml = (html: string, paper: string, margin?: number) =>
+  invoke<boolean>("print_html", { html, paper, margin });
+/** Linux desktop: the PDF `exportPdf` would write, as bytes (for a preview). */
+export const previewPdf = async (html: string, paper: string, margin?: number) =>
+  new Uint8Array(await invoke<ArrayBuffer>("preview_pdf", { html, paper, margin }));
 
 /** Desktop-only: the clipboard's image as base64 PNG, or null when the
  * clipboard holds no image. WebKitGTK's paste events don't reliably carry

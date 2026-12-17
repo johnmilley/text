@@ -26,7 +26,8 @@ import { onLongPress } from "./longpress";
 import { dragSwap, swapIds, toolbarOrder } from "./toolbar";
 import { FORMAT, footnote, insertPageBreak, type MdAction, TOOLBAR_GROUPS } from "./mdactions";
 import { hideTerminal, initTerminal, newShell, refreshTerminal, showTerminal, terminalOpen } from "./terminal";
-import { paperSize, printDocument, printToPrinter, writePdf, writesPdfDirectly } from "./pdfexport";
+import { type Paper, paperSize, printDocument, printToPrinter, writePdf, writesPdfDirectly } from "./pdfexport";
+import { previewDocument } from "./printpreview";
 import { applyTheme, setButtonScale, setEditorFont, setEditorMargin, setFontSize, setLineWidth, setUiFontSize } from "./theme";
 import {
   closeModal,
@@ -996,6 +997,44 @@ const modContextItems: ContextItemSpec[] = [];
 const modStartupHooks: (() => void)[] = [];
 const modHelpItems: HelpItemSpec[] = [];
 
+/**
+ * Every PDF export and print goes through the preview sheet first; from there
+ * the user picks either output, whichever they started from. Resolves to a
+ * line saying what happened, or `null` if they backed out.
+ */
+async function previewThenOutput(
+  html: string,
+  prefer: "pdf" | "print",
+  name: string,
+  opts?: { near?: string; paper?: Paper },
+): Promise<string | null> {
+  const choice = await previewDocument(html, {
+    paper: opts?.paper ?? paperSize(config.paper),
+    prefer,
+  });
+  if (!choice) return null;
+  if (choice.action === "print") {
+    const sent = await printToPrinter(choice.html, choice.paper, choice.marginMm);
+    return sent ? "sent to the printer" : null;
+  }
+  if (!writesPdfDirectly) {
+    await printDocument(choice.html);
+    return "choose “Save as PDF” in the print dialog";
+  }
+  const near = opts?.near;
+  const dir = near && !isDraft(near) ? parentOf(near) : (root ?? "");
+  const dest = await pickSavePath("Export PDF", dir, name.replace(/[\\/:*?"<>|]/g, "-"));
+  if (!dest) return null;
+  await writePdf(choice.html, dest, choice.paper, choice.marginMm);
+  await refreshTree();
+  showIssue(`saved ${baseName(dest)}`, [
+    { label: "open", run: () => (hideIssue(), void newTab(dest)) },
+    { label: "show in folder", run: () => (hideIssue(), void revealItemInDir(dest)) },
+    { label: "ok", run: hideIssue },
+  ]);
+  return `saved ${dest}`;
+}
+
 /** Build the TextAPI a mod sees, backed by the app's own functions. */
 function buildTextApi(): TextAPI {
   return {
@@ -1093,28 +1132,8 @@ function buildTextApi(): TextAPI {
     },
     platform: { desktop: platform.isTauri },
     ui: {
-      savePdf: async (html, name, opts) => {
-        if (!writesPdfDirectly) {
-          await printDocument(html);
-          return "choose “Save as PDF” in the print dialog";
-        }
-        const near = opts?.near;
-        const dir = near && !isDraft(near) ? parentOf(near) : (root ?? "");
-        const dest = await pickSavePath("Export PDF", dir, name.replace(/[\\/:*?"<>|]/g, "-"));
-        if (!dest) return null;
-        await writePdf(html, dest, opts?.paper ?? paperSize(config.paper));
-        await refreshTree();
-        showIssue(`saved ${baseName(dest)}`, [
-          { label: "open", run: () => (hideIssue(), void newTab(dest)) },
-          { label: "show in folder", run: () => (hideIssue(), void revealItemInDir(dest)) },
-          { label: "ok", run: hideIssue },
-        ]);
-        return `saved ${dest}`;
-      },
-      print: async (html, opts) => {
-        const sent = await printToPrinter(html, opts?.paper ?? paperSize(config.paper));
-        return sent ? "sent to the printer" : null;
-      },
+      savePdf: (html, name, opts) => previewThenOutput(html, "pdf", name, opts),
+      print: (html, opts) => previewThenOutput(html, "print", "document.pdf", opts),
       download: (name, bytes, mime) => {
         const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: mime }));
         const a = document.createElement("a");

@@ -127,6 +127,7 @@ pub fn run() {
             latex::compile_latex,
             pdf::export_pdf,
             pdf::print_html,
+            pdf::preview_pdf,
             terminal::term_open,
             terminal::term_write,
             terminal::term_resize,

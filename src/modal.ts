@@ -270,9 +270,16 @@ export function pick(items: PickerItem[], opts: PickerOpts): Promise<PickerItem 
   });
 }
 
-/** Generic dismissable box (Escape / click outside); caller fills it in. */
-export function infoBox(build: (box: HTMLElement) => void) {
-  const { box } = buildModal();
+/** Generic dismissable box (Escape / click outside); caller fills it in.
+ * `onClose` runs however it goes away. */
+export function infoBox(build: (box: HTMLElement) => void, onClose?: () => void) {
+  const { overlay, box } = buildModal();
+  if (onClose) {
+    openModal = () => {
+      overlay.remove();
+      onClose();
+    };
+  }
   build(box);
 }
 

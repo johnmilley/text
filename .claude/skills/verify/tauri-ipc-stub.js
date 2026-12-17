@@ -192,6 +192,9 @@ const notHidden = "** stays visible in code **";
     term_resize: () => null,
     term_close: () => null,
     export_pdf: (args) => { window.__pdf = args; },
+    // set window.__previewPdf to the bytes (ArrayBuffer) the preview should draw
+    preview_pdf: (args) => { window.__previewArgs = args; return (window.__previewPdf ?? new ArrayBuffer(0)).slice(0); },
+    print_html: (args) => { window.__printed = args; return true; },
     create_dir: () => null,
     collect_notes: () => [],
     search_text: ({ query, opts }) => {

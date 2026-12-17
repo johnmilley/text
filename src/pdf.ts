@@ -95,6 +95,47 @@ export function closePdfDoc() {
 
 export const currentPdfPath = () => docPath;
 
+/**
+ * Draw every page of an in-memory PDF into `host` as canvases `width` px wide
+ * (the export preview). Stops early once `current()` turns false, so a newer
+ * preview can take over. Resolves to the page count.
+ */
+export async function renderPdfPreview(
+  data: Uint8Array,
+  host: HTMLElement,
+  width: number,
+  current: () => boolean,
+): Promise<number> {
+  const { getDocument } = await lib();
+  const pdf = await getDocument({ data }).promise;
+  try {
+    const dpr = window.devicePixelRatio || 1;
+    const sheets: HTMLCanvasElement[] = [];
+    for (let i = 1; i <= pdf.numPages && current(); i++) {
+      const page = await pdf.getPage(i);
+      const viewport = page.getViewport({ scale: width / page.getViewport({ scale: 1 }).width });
+      const canvas = document.createElement("canvas");
+      canvas.className = "preview-sheet";
+      canvas.width = Math.floor(viewport.width * dpr);
+      canvas.height = Math.floor(viewport.height * dpr);
+      canvas.style.width = `${Math.floor(viewport.width)}px`;
+      canvas.style.height = `${Math.floor(viewport.height)}px`;
+      await page.render({
+        canvas,
+        viewport,
+        transform: dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : undefined,
+      }).promise;
+      sheets.push(canvas);
+      // the first page shows at once; the rest swap in together
+      if (i === 1 && current()) host.replaceChildren(canvas);
+    }
+    if (current()) host.replaceChildren(...sheets);
+    return pdf.numPages;
+  } finally {
+    void pdf.loadingTask.destroy();
+  }
+}
+
 /** Lay out one placeholder per page (sized like page 1 until rendered) and
  * render lazily as placeholders approach the viewport. */
 async function buildPages() {

@@ -17,6 +17,9 @@ move over from `pt` the first time it runs; nothing is deleted. The `.rpm` and
   `Ctrl+Shift+Alt+P`, or find it in settings → help. It is laid out like the
   note's PDF. On Linux the GTK print dialog lists your printers and remembers
   the last one you used. Elsewhere it is the system print dialog.
+- PDF export and print open a **preview** first, with paper size, margins,
+  text size, and whether `---` starts a new page. On Linux it shows the real
+  pages. Choices are remembered, and either button works from either start.
 - Rearrange the top bar by dragging one icon onto another: they swap. Every
   icon in the group moves now (new, preview, write and settings too), and the
   list in settings swaps by drag as well.
