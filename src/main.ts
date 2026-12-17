@@ -26,7 +26,7 @@ import { onLongPress } from "./longpress";
 import { dragSwap, swapIds, toolbarOrder } from "./toolbar";
 import { FORMAT, footnote, insertPageBreak, type MdAction, TOOLBAR_GROUPS } from "./mdactions";
 import { hideTerminal, initTerminal, newShell, refreshTerminal, showTerminal, terminalOpen } from "./terminal";
-import { paperSize, printDocument, writePdf, writesPdfDirectly } from "./pdfexport";
+import { paperSize, printDocument, printToPrinter, writePdf, writesPdfDirectly } from "./pdfexport";
 import { applyTheme, setButtonScale, setEditorFont, setEditorMargin, setFontSize, setLineWidth, setUiFontSize } from "./theme";
 import {
   closeModal,
@@ -1110,6 +1110,10 @@ function buildTextApi(): TextAPI {
           { label: "ok", run: hideIssue },
         ]);
         return `saved ${dest}`;
+      },
+      print: async (html, opts) => {
+        const sent = await printToPrinter(html, opts?.paper ?? paperSize(config.paper));
+        return sent ? "sent to the printer" : null;
       },
       download: (name, bytes, mime) => {
         const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: mime }));

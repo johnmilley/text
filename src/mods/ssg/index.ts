@@ -10,7 +10,7 @@
  */
 
 import type { Mod, TextAPI } from "../types";
-import { exportNotePdf } from "./pdf";
+import { exportNotePdf, printNote } from "./pdf";
 import { openPublishDialog } from "./ui";
 
 export const ssgMod: Mod = {
@@ -35,6 +35,27 @@ export const ssgMod: Mod = {
         await app.ui.confirm(`could not export the PDF: ${err}`);
       }
     };
+    const print = async (path: string | null) => {
+      if (!path || !isNote(path)) return;
+      try {
+        await printNote(app, path);
+      } catch (err) {
+        await app.ui.confirm(`could not print: ${err}`);
+      }
+    };
+    // Ctrl+P is quick switch, so printing takes Ctrl+Shift+Alt+P
+    app.registerCommand({
+      id: "print",
+      title: "print this note",
+      combo: "ctrl+shift+alt+p",
+      run: () => void print(app.editor.currentNote()),
+    });
+    app.addContextMenuItem({
+      label: "print…",
+      scope: ["file"],
+      when: (target) => isNote(target.path),
+      run: (target) => void print(target.path),
+    });
     app.registerCommand({
       id: "export_pdf",
       title: "export this note as a PDF",
@@ -74,6 +95,12 @@ export const ssgMod: Mod = {
       button: "export…",
       hint: "the open note as a PDF — also on any note's right-click, or Ctrl+Alt+P",
       run: () => void exportPdf(app.editor.currentNote()),
+    });
+    app.addHelpItem({
+      label: "print",
+      button: "print…",
+      hint: "the open note on a printer, laid out like its PDF — also on any note's right-click, or Ctrl+Shift+Alt+P",
+      run: () => void print(app.editor.currentNote()),
     });
     app.addHelpItem({
       label: "publish",

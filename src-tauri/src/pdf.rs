@@ -4,6 +4,10 @@
 //! page is laid out in an off-screen web view of its own, with scripting off
 //! and no access to the app. Elsewhere the frontend falls back to the system
 //! print dialog, which has "Save as PDF".
+//!
+//! Printing to paper goes through the same off-screen view on Linux, with the
+//! GTK print dialog (CUPS printers) in front of it; `window.print()` there
+//! would print the whole app window rather than the document.
 
 /// Lay out `html` (self-contained) on `paper` ("letter" or "a4") into `dest`.
 #[tauri::command]
@@ -38,6 +42,37 @@ pub async fn export_pdf(
     }
 }
 
+/// Show the print dialog for `html` (self-contained), starting on `paper`.
+/// Resolves to `true` once it is sent to the printer, `false` if cancelled.
+#[tauri::command]
+pub async fn print_html(
+    window: tauri::WebviewWindow,
+    html: String,
+    paper: String,
+) -> Result<bool, String> {
+    #[cfg(target_os = "linux")]
+    {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let main = window.clone();
+        window
+            .run_on_main_thread(move || {
+                linux::print_dialog(&html, &paper, main.gtk_window().ok(), tx)
+            })
+            .map_err(|e| e.to_string())?;
+        tauri::async_runtime::spawn_blocking(move || {
+            // the dialog can sit open for as long as the user likes
+            rx.recv().unwrap_or_else(|_| Err("the print job went away".into()))
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (window, html, paper);
+        Err("native printing is not available on this platform".into())
+    }
+}
+
 #[cfg(target_os = "linux")]
 mod linux {
     use gtk::glib;
@@ -45,7 +80,7 @@ mod linux {
     use std::rc::Rc;
     use std::sync::mpsc::Sender;
     use webkit2gtk::{
-        LoadEvent, PrintOperation, PrintOperationExt, SettingsExt, WebView, WebViewExt,
+        LoadEvent, PrintOperation, PrintOperationExt, PrintOperationResponse, SettingsExt, WebView, WebViewExt,
     };
 
     const MARGIN_MM: f64 = 20.0;
@@ -53,12 +88,86 @@ mod linux {
     /// What has to outlive the asynchronous print; dropped when it finishes.
     type Job = Rc<RefCell<Option<(WebView, Option<PrintOperation>)>>>;
 
-    pub fn print(html: &str, dest: &str, paper: &str, done: Sender<Result<(), String>>) {
+    /// An off-screen view for laying out a document: no scripts, no app access.
+    fn layout_view() -> WebView {
         let view = WebView::new();
         if let Some(settings) = WebViewExt::settings(&view) {
             settings.set_enable_javascript(false);
             settings.set_print_backgrounds(true); // ==highlights==, code blocks
         }
+        view
+    }
+
+    fn page_setup(paper: &str) -> gtk::PageSetup {
+        let page = gtk::PageSetup::new();
+        let name = if paper == "a4" { "iso_a4" } else { "na_letter" };
+        page.set_paper_size_and_default_margins(&gtk::PaperSize::new(Some(name)));
+        page.set_top_margin(MARGIN_MM, gtk::Unit::Mm);
+        page.set_bottom_margin(MARGIN_MM, gtk::Unit::Mm);
+        page.set_left_margin(MARGIN_MM, gtk::Unit::Mm);
+        page.set_right_margin(MARGIN_MM, gtk::Unit::Mm);
+        page
+    }
+
+    thread_local! {
+        /// The last dialog's choices (printer, copies…), offered again next time.
+        static LAST_SETTINGS: RefCell<Option<gtk::PrintSettings>> = const { RefCell::new(None) };
+    }
+
+    pub fn print_dialog(
+        html: &str,
+        paper: &str,
+        parent: Option<gtk::ApplicationWindow>,
+        done: Sender<Result<bool, String>>,
+    ) {
+        let view = layout_view();
+        let page = page_setup(paper);
+        let job: Job = Rc::new(RefCell::new(Some((view.clone(), None))));
+        view.connect_load_changed(move |view, event| {
+            if event != LoadEvent::Finished {
+                return;
+            }
+            let op = PrintOperation::new(view);
+            op.set_page_setup(&page);
+            if let Some(settings) = LAST_SETTINGS.with_borrow(|s| s.clone()) {
+                op.set_print_settings(&settings);
+            }
+            let failed = Rc::new(RefCell::new(None::<String>));
+            op.connect_failed({
+                let failed = failed.clone();
+                move |_, error| *failed.borrow_mut() = Some(error.to_string())
+            });
+            op.connect_finished({
+                let (job, done) = (job.clone(), done.clone());
+                move |_| {
+                    let _ = done.send(failed.borrow_mut().take().map_or(Ok(true), Err));
+                    let job = job.clone();
+                    glib::idle_add_local_once(move || drop(job.borrow_mut().take()));
+                }
+            });
+            if let Some(slot) = job.borrow_mut().as_mut() {
+                slot.1 = Some(op.clone());
+            }
+            // the dialog runs its own loop: not from inside this signal handler
+            let (job, done, parent) = (job.clone(), done.clone(), parent.clone());
+            glib::idle_add_local_once(move || {
+                match op.run_dialog(parent.as_ref()) {
+                    PrintOperationResponse::Print => {
+                        LAST_SETTINGS.with_borrow_mut(|s| *s = op.print_settings());
+                        // `finished` reports the outcome and releases the job
+                    }
+                    _ => {
+                        let _ = done.send(Ok(false));
+                        drop(job.borrow_mut().take());
+                    }
+                }
+            });
+        });
+        view.load_html(html, None);
+    }
+
+    pub fn print(html: &str, dest: &str, paper: &str, done: Sender<Result<(), String>>) {
+        let view = layout_view();
 
         let uri = match glib::filename_to_uri(dest, None) {
             Ok(uri) => uri,
@@ -70,13 +179,7 @@ mod linux {
         options.set("output-uri", Some(uri.as_str()));
         options.set("output-file-format", Some("pdf"));
 
-        let page = gtk::PageSetup::new();
-        let name = if paper == "a4" { "iso_a4" } else { "na_letter" };
-        page.set_paper_size_and_default_margins(&gtk::PaperSize::new(Some(name)));
-        page.set_top_margin(MARGIN_MM, gtk::Unit::Mm);
-        page.set_bottom_margin(MARGIN_MM, gtk::Unit::Mm);
-        page.set_left_margin(MARGIN_MM, gtk::Unit::Mm);
-        page.set_right_margin(MARGIN_MM, gtk::Unit::Mm);
+        let page = page_setup(paper);
 
         let job: Job = Rc::new(RefCell::new(Some((view.clone(), None))));
         view.connect_load_changed(move |view, event| {

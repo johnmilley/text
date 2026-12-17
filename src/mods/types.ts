@@ -181,6 +181,12 @@ export interface TextAPI {
       name: string,
       opts?: { near?: string; paper?: "letter" | "a4" },
     ): Promise<string | null>;
+    /**
+     * Print a self-contained HTML document on a printer, through the system
+     * print dialog. Resolves to a line describing what happened, or `null` if
+     * the user cancelled (where the platform reports it).
+     */
+    print(html: string, opts?: { paper?: "letter" | "a4" }): Promise<string | null>;
     /** Hand the user a generated file as a browser download (web/PWA). */
     download(name: string, bytes: Uint8Array, mime: string): void;
   };

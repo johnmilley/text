@@ -27,7 +27,8 @@ export const customCss = async (app: TextAPI, root: string | null): Promise<stri
   return app.fs.readText(`${root}/_export.css`).catch(() => "");
 };
 
-export async function exportNotePdf(app: TextAPI, path: string): Promise<string | null> {
+/** One note as a self-contained, printable document. */
+async function noteDocument(app: TextAPI, path: string): Promise<string> {
   const html = await app.render.markdownToHtml(await app.fs.readText(path));
   const { body } = new DOMParser().parseFromString(html, "text/html");
   // links to other notes lead nowhere from a lone PDF: keep their words
@@ -47,6 +48,15 @@ export async function exportNotePdf(app: TextAPI, path: string): Promise<string 
   await inlineMermaid(body);
   const title = stemOf(baseOf(path));
   const css = `${siteCss}\n${await customCss(app, app.currentRoot())}`;
-  const doc = pdfDocument(title, css, body.innerHTML, app.render.paper());
-  return app.ui.savePdf(doc, `${title}.pdf`, { near: path });
+  return pdfDocument(title, css, body.innerHTML, app.render.paper());
+}
+
+export async function exportNotePdf(app: TextAPI, path: string): Promise<string | null> {
+  const doc = await noteDocument(app, path);
+  return app.ui.savePdf(doc, `${stemOf(baseOf(path))}.pdf`, { near: path });
+}
+
+/** One note on paper, laid out exactly like its PDF. */
+export async function printNote(app: TextAPI, path: string): Promise<string | null> {
+  return app.ui.print(await noteDocument(app, path));
 }

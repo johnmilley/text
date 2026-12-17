@@ -149,6 +149,7 @@ Summary:
 | `ui.prompt(label, initial?)` | Single-line prompt → string or `null`. |
 | `ui.close()` | Close the modal opened via info/confirm/prompt. |
 | `ui.savePdf(html, name, { near?, paper? })` | Self-contained HTML → PDF: a save dialog on Linux, the print dialog elsewhere. Resolves to what happened, or `null` if cancelled. |
+| `ui.print(html, { paper? })` | Self-contained HTML → the system print dialog, for a real printer. Resolves to what happened, or `null` if cancelled. |
 | `ui.download(name, bytes, mime)` | Hand the user a generated file as a browser download (the web/PWA way to "save"). |
 | `system.compileLatex(path)` | Desktop-only: compile a `.tex` file with the system's `pdflatex` (run twice, so cross-references resolve). Resolves `{ ok, pdfPath, log }`; rejects on the web build. |
 

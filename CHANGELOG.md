@@ -13,6 +13,10 @@ move over from `pt` the first time it runs; nothing is deleted. The `.rpm` and
 - **new** (first icon in the top bar, `Ctrl+Alt+N`) opens a fresh note in its
   own window, tied to no folder and no open window. It is also on the
   launcher: right-click text for "New note", or run `text --new-note`.
+- **Print** a note on a printer: right-click it for "print…", use
+  `Ctrl+Shift+Alt+P`, or find it in settings → help. It is laid out like the
+  note's PDF. On Linux the GTK print dialog lists your printers and remembers
+  the last one you used. Elsewhere it is the system print dialog.
 - Rearrange the top bar by dragging one icon onto another: they swap. Every
   icon in the group moves now (new, preview, write and settings too), and the
   list in settings swaps by drag as well.

@@ -41,5 +41,14 @@ export async function printDocument(html: string): Promise<void> {
   win.print();
 }
 
+/** Print a document to a printer: the GTK dialog on Linux (the app window's own
+ * print would take the whole UI with it), the system dialog elsewhere.
+ * Resolves to `false` only when the user cancelled and we could tell. */
+export async function printToPrinter(html: string, paper: Paper): Promise<boolean> {
+  if (writesPdfDirectly) return api.printHtml(html, paper);
+  await printDocument(html);
+  return true;
+}
+
 export const writePdf = (html: string, dest: string, paper: Paper) =>
   api.exportPdf(html, dest, paper);

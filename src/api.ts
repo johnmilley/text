@@ -346,6 +346,9 @@ export const openTerminal = (dir: string, terminal: string) =>
 /** Linux desktop only: lay `html` out straight into a PDF file. */
 export const exportPdf = (html: string, dest: string, paper: string) =>
   invoke<void>("export_pdf", { html, dest, paper });
+/** Linux desktop: the GTK print dialog for a document. `false` if cancelled. */
+export const printHtml = (html: string, paper: string) =>
+  invoke<boolean>("print_html", { html, paper });
 
 /** Desktop-only: the clipboard's image as base64 PNG, or null when the
  * clipboard holds no image. WebKitGTK's paste events don't reliably carry
