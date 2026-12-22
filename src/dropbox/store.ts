@@ -1,14 +1,17 @@
 /**
  * IndexedDB persistence for the Dropbox content cache: downloaded note text
- * keyed by path (rev-stamped) plus the list_folder cursor per root. Reloads
- * then hydrate from disk and ask Dropbox only for what changed since the
- * cursor — instead of re-downloading the vault. Everything degrades to
+ * keyed by path (rev-stamped) plus the folder listing and its list_folder
+ * cursor per root. Reloads then start from disk and ask Dropbox only for what
+ * changed since the cursor — instead of re-downloading the vault. Everything degrades to
  * memory-only when IndexedDB is unavailable (private browsing).
  */
 
 const DB = "text-dropbox";
 const FILES = "files"; // pathLower → CachedRow
-const KV = "kv"; // "cursor:<root>" → string
+const KV = "kv"; // "tree:<root>" → SavedListing
+
+import type { Format } from "./encoding";
+import type { Row } from "./listing";
 
 export interface CachedRow {
   pathLower: string;
@@ -17,6 +20,13 @@ export interface CachedRow {
   mtime: number;
   path: string; // display path
   size: number;
+  /** missing on rows written before 1.0 */
+  format?: Format;
+}
+
+export interface SavedListing {
+  cursor: string;
+  rows: Row[];
 }
 
 let dbp: Promise<IDBDatabase | null> | null = null;
@@ -87,13 +97,13 @@ export const deletePrefix = (pathLower: string): Promise<void> =>
     s.delete(IDBKeyRange.bound(`${pathLower}/`, `${pathLower}/￿`));
   });
 
-export async function getCursor(root: string): Promise<string | null> {
+async function get<T>(store: string, key: string): Promise<T | null> {
   const d = await db();
   if (!d) return null;
   return new Promise((resolve) => {
     try {
-      const req = d.transaction(KV, "readonly").objectStore(KV).get(`cursor:${root}`);
-      req.onsuccess = () => resolve((req.result as string) ?? null);
+      const req = d.transaction(store, "readonly").objectStore(store).get(key);
+      req.onsuccess = () => resolve((req.result as T | undefined) ?? null);
       req.onerror = () => resolve(null);
     } catch {
       resolve(null);
@@ -101,8 +111,9 @@ export async function getCursor(root: string): Promise<string | null> {
   });
 }
 
-export const setCursor = (root: string, cursor: string): Promise<void> =>
-  tx(KV, "readwrite", (s) => s.put(cursor, `cursor:${root}`));
+export const getFile = (pathLower: string): Promise<CachedRow | null> => get(FILES, pathLower);
 
-export const clearCursor = (root: string): Promise<void> =>
-  tx(KV, "readwrite", (s) => s.delete(`cursor:${root}`));
+export const getListing = (root: string): Promise<SavedListing | null> => get(KV, `tree:${root}`);
+
+export const setListing = (root: string, listing: SavedListing): Promise<void> =>
+  tx(KV, "readwrite", (s) => s.put(listing, `tree:${root}`));

@@ -25,7 +25,19 @@ export async function webBootstrap(): Promise<boolean> {
   } catch (e) {
     console.error("oauth:", e);
   }
-  if (auth.isAuthed()) return true;
+  if (auth.isAuthed()) {
+    // get the slow parts of the first request going while the UI is built
+    for (const host of ["api", "content"]) {
+      const link = document.createElement("link");
+      link.rel = "preconnect";
+      link.href = `https://${host}.dropboxapi.com`;
+      link.crossOrigin = "anonymous";
+      document.head.append(link);
+    }
+    void auth.getAccessToken().catch(() => {});
+    void import("./dropbox/backend");
+    return true;
+  }
 
   document.getElementById("app")!.style.display = "none";
   const gate = document.createElement("div");

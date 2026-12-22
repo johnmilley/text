@@ -3,8 +3,8 @@
  * (browsers). Only the public app key is ever embedded; the code exchange is
  * protected by the PKCE verifier instead of a client secret.
  *
- * The long-lived refresh token persists in localStorage; short-lived access
- * tokens live in memory and refresh on demand. For quick testing without the
+ * The long-lived refresh token persists in localStorage. So does the current
+ * access token (~4h), which saves a launch the wait for a new one. For quick testing without the
  * redirect dance, a token generated in the Dropbox App Console can be set via
  * setManualAccessToken (it expires after ~4 hours).
  */
@@ -13,6 +13,7 @@ const KEY_APP = "text.dropbox.app_key";
 const KEY_REFRESH = "text.dropbox.refresh_token";
 const KEY_VERIFIER = "text.dropbox.pkce_verifier";
 const KEY_MANUAL = "text.dropbox.manual_access_token";
+const KEY_ACCESS = "text.dropbox.access_token";
 
 // one-time migration from the pre-rename "text.dropbox.*" keys, so an
 // already-installed PWA doesn't get silently logged out of Dropbox
@@ -47,6 +48,7 @@ export function isAuthed(): boolean {
 export function logout(): void {
   localStorage.removeItem(KEY_REFRESH);
   localStorage.removeItem(KEY_MANUAL);
+  localStorage.removeItem(KEY_ACCESS);
   accessToken = null;
 }
 
@@ -114,7 +116,7 @@ export async function completeLoginFromUrl(redirectUri = defaultRedirectUri()): 
   };
   if (tok.refresh_token) localStorage.setItem(KEY_REFRESH, tok.refresh_token);
   localStorage.removeItem(KEY_MANUAL);
-  accessToken = { value: tok.access_token, expiresAt: Date.now() + tok.expires_in * 1000 };
+  keepAccessToken(tok);
   sessionStorage.removeItem(KEY_VERIFIER);
   url.searchParams.delete("code");
   url.searchParams.delete("state");
@@ -124,28 +126,55 @@ export async function completeLoginFromUrl(redirectUri = defaultRedirectUri()): 
 
 // ------------------------------------------------------------ access token
 
-let accessToken: { value: string; expiresAt: number } | null = null;
+interface AccessToken {
+  value: string;
+  expiresAt: number;
+}
 
-/** Current access token, refreshing through the stored refresh token. */
-export async function getAccessToken(force = false): Promise<string> {
-  if (!force && accessToken && Date.now() < accessToken.expiresAt - 60_000) {
-    return accessToken.value;
+let accessToken: AccessToken | null = readAccessToken();
+
+function readAccessToken(): AccessToken | null {
+  try {
+    const t = JSON.parse(localStorage.getItem(KEY_ACCESS) ?? "null") as AccessToken | null;
+    return t && typeof t.value === "string" && typeof t.expiresAt === "number" ? t : null;
+  } catch {
+    return null;
   }
+}
+
+function keepAccessToken(tok: { access_token: string; expires_in: number }): string {
+  accessToken = { value: tok.access_token, expiresAt: Date.now() + tok.expires_in * 1000 };
+  localStorage.setItem(KEY_ACCESS, JSON.stringify(accessToken));
+  return accessToken.value;
+}
+
+let refreshing: Promise<string> | null = null;
+
+async function refreshAccessToken(refresh: string): Promise<string> {
+  const body = new URLSearchParams({
+    grant_type: "refresh_token",
+    refresh_token: refresh,
+    client_id: appKey(),
+  });
+  const resp = await fetch("https://api.dropboxapi.com/oauth2/token", {
+    method: "POST",
+    body,
+  });
+  if (!resp.ok) throw new Error(`token refresh failed: ${resp.status} ${await resp.text()}`);
+  return keepAccessToken((await resp.json()) as { access_token: string; expires_in: number });
+}
+
+/** Current access token, refreshing through the stored refresh token.
+ * Requests that need a new one at the same time share the refresh. */
+export async function getAccessToken(force = false): Promise<string> {
   const refresh = localStorage.getItem(KEY_REFRESH);
   if (refresh) {
-    const body = new URLSearchParams({
-      grant_type: "refresh_token",
-      refresh_token: refresh,
-      client_id: appKey(),
-    });
-    const resp = await fetch("https://api.dropboxapi.com/oauth2/token", {
-      method: "POST",
-      body,
-    });
-    if (!resp.ok) throw new Error(`token refresh failed: ${resp.status} ${await resp.text()}`);
-    const tok = (await resp.json()) as { access_token: string; expires_in: number };
-    accessToken = { value: tok.access_token, expiresAt: Date.now() + tok.expires_in * 1000 };
-    return accessToken.value;
+    if (!force && accessToken && Date.now() < accessToken.expiresAt - 60_000) {
+      return accessToken.value;
+    }
+    return (refreshing ??= refreshAccessToken(refresh).finally(() => {
+      refreshing = null;
+    }));
   }
   const manual = localStorage.getItem(KEY_MANUAL);
   if (manual) return manual;

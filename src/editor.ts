@@ -36,6 +36,7 @@ import { imageEmbeds, type ImageResolver } from "./images";
 import { insertLink, setHeading, wrap } from "./mdactions";
 import { tableNextCell, tableNextRow, tablePrevCell } from "./tables";
 import { blockRenderers, type BlockRenderRuntime } from "./blockrender";
+import { hiddenImage, imageFiles } from "./pasteimage";
 import { livePreview } from "./livepreview";
 
 export interface NoteRef {
@@ -56,7 +57,9 @@ export interface EditorCallbacks {
   openExternal: (url: string) => void;
   resolveImage: ImageResolver;
   /** Save a pasted image; resolves to the file name to embed, or null. */
-  importImageBlob: (blob: File) => Promise<string | null>;
+  importImageBlob: (blob: Blob) => Promise<string | null>;
+  /** A paste that had nothing usable in it (web). */
+  onPasteFailed?: () => void;
   /** Desktop fallback: WebKitGTK paste events often carry NO data at all for
    * clipboard images — read the native clipboard instead. Resolves to the
    * saved file name to embed, or null when the clipboard has no image. */
@@ -473,27 +476,39 @@ export class Editor {
         },
         paste: (event, view) => {
           if (!this.markdownish || !event.clipboardData) return false;
-          // a clipboard image — screenshots arrive in .files, while images
-          // copied from file managers / browsers often only appear in .items
           const cb = event.clipboardData;
-          const image =
-            [...cb.files].find((f) => f.type.startsWith("image/")) ??
-            [...cb.items]
-              .find((it) => it.kind === "file" && it.type.startsWith("image/"))
-              ?.getAsFile() ??
-            null;
-          const insertEmbed = (name: string | null) => {
-            if (!name) return;
+          const insertText = (insert: string) => {
+            if (!insert) return;
             const { from, to } = view.state.selection.main;
-            const insert = `![[${name}]]`;
             view.dispatch({
               changes: { from, to, insert },
               selection: { anchor: from + insert.length },
             });
           };
-          if (image) {
+          const insertEmbed = (name: string | null) => insertText(name ? `![[${name}]]` : "");
+          const importAll = async (images: Blob[]) => {
+            const embeds: string[] = [];
+            for (const image of images) {
+              const name = await cbs.importImageBlob(image);
+              if (name) embeds.push(`![[${name}]]`);
+            }
+            insertText(embeds.join("\n"));
+          };
+          const images = imageFiles(cb);
+          if (images.length) {
             event.preventDefault();
-            void cbs.importImageBlob(image).then(insertEmbed);
+            void importAll(images);
+            return true;
+          }
+          // iOS doesn't always hand a copied image over as a file
+          const hidden = cbs.importNativeImage ? null : hiddenImage(cb);
+          if (hidden) {
+            event.preventDefault();
+            void hidden.then(({ blobs, text }) => {
+              if (blobs.length) return importAll(blobs);
+              if (text) insertText(text);
+              else cbs.onPasteFailed?.();
+            });
             return true;
           }
           // an empty paste event (no image, no text of any kind) is how a

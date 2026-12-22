@@ -16,7 +16,8 @@ model and the decisions made for it (2026-07-07).
   session that started it, and Dropbox only redirects to URIs whitelisted in
   the App Console — so a copy of the deployed JS on someone else's site
   cannot phish tokens with our app key.
-- **Tokens live in localStorage**, per browser, per origin. The refresh
+- **Tokens live in localStorage**, per browser, per origin (the refresh token,
+  and the current access token, which lasts about four hours). The refresh
   token is a long-lived credential to the connected Dropbox account. This is
   the crown jewel; everything below is about protecting it.
 
@@ -90,6 +91,11 @@ vault ever moves into a dedicated app folder.
   stripped immediately on load.
 - **The service worker** caches only the app shell (JS/CSS/icons), never
   note content or API responses.
+- **Notes and images are kept on the device** so the web app opens them
+  without waiting: note text and the folder listing in IndexedDB, recently
+  viewed images in Cache Storage, and pasted images in IndexedDB until they
+  have uploaded. They are plaintext, readable only by this origin, and as
+  protected as the phone or browser profile itself.
 - **Deletes** go to Dropbox's trash (30-day recovery), mirroring the
   desktop's native-trash behavior.
 - **File history** (`Ctrl+Shift+H`) stores nothing extra on the web: it
@@ -117,7 +123,7 @@ vault ever moves into a dedicated app folder.
 3. Never move tokens somewhere readable cross-origin, and never cache note
    content in the service worker without revisiting this document. The same
    goes for version history: the web build must keep reading Dropbox
-   revisions rather than storing note text in the browser.
+   revisions rather than storing old versions in the browser.
 4. New third-party dependencies for the web build deserve a look at what
    they fetch at runtime (the CSP will break silent offenders — that's a
    feature).

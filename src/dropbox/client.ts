@@ -29,8 +29,24 @@ export function hasTag(err: unknown, tag: string): boolean {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** Requests that only read. iOS drops idle connections while the app is in the
+ * background, so the first request after coming back often fails outright;
+ * these are safe to simply ask again. */
+const READS = /files\/(list_folder|get_metadata|download|list_revisions)/;
+
 async function send(url: string, init: RequestInit, attempt = 0): Promise<Response> {
-  const token = await getAccessToken(attempt > 0);
+  const first = attempt === 0 && READS.test(url) && navigator.onLine;
+  try {
+    return await sendOnce(url, init, attempt);
+  } catch (e) {
+    if (!first || !(e instanceof TypeError)) throw e;
+    return sendOnce(url, init, attempt);
+  }
+}
+
+async function sendOnce(url: string, init: RequestInit, attempt: number): Promise<Response> {
+  // only a rejected token is worth replacing, not a rate limit
+  const token = await getAccessToken(attempt === 1);
   const resp = await fetch(url, {
     ...init,
     headers: { ...init.headers, Authorization: `Bearer ${token}` },
@@ -39,7 +55,7 @@ async function send(url: string, init: RequestInit, attempt = 0): Promise<Respon
   if (resp.status === 429 && attempt < 4) {
     const retry = Number(resp.headers.get("Retry-After")) || 1;
     await sleep(retry * 1000);
-    return send(url, init, attempt + 1);
+    return send(url, init, Math.max(2, attempt + 1));
   }
   return resp;
 }

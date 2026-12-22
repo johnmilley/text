@@ -17,6 +17,8 @@ import {
   revealItemInDir,
   setFullscreen,
 } from "./platform";
+import { UPLOAD_REFUSED } from "./dropbox/events";
+import { portable } from "./pasteimage";
 import { webBootstrap } from "./webboot";
 import "./fonts";
 import { Editor, type NoteRef } from "./editor";
@@ -77,7 +79,7 @@ let viewingAudio = false;
 let viewingPdf = false;
 let tableMode = true; // csv/tsv files open as a table until toggled off
 let dirty = false;
-let saving = false;
+let saving: Promise<boolean> | null = null;
 let autosaveTimer: number | undefined;
 let searchTimer: number | undefined;
 
@@ -156,7 +158,7 @@ let editor2: Editor | null = null;
 let pane2Path: string | null = null;
 let pane2Mtime: number | null = null;
 let pane2Dirty = false;
-let pane2Saving = false;
+let pane2Saving: Promise<boolean> | null = null;
 let pane2SaveTimer: number | undefined;
 
 const expanded = new Set<string>(
@@ -1206,6 +1208,9 @@ function sortTree(
 }
 
 let treeFingerprint = "";
+/** Settles once the folder's files are known; until then nothing can be
+ * looked up by name. */
+let treeReady: Promise<unknown> = Promise.resolve();
 
 async function refreshTree() {
   if (!root) return;
@@ -1662,7 +1667,7 @@ function ensureEditor2(): Editor {
     openExternal: (url) => void openUrl(url),
     resolveImage: imageResolver(() => pane2Path),
     importImageBlob,
-    importNativeImage,
+    ...pasteFallback,
     // history belongs to pane 1's tabs — navigate() moves focus back there
     onNavBack: goBack,
     onNavForward: goForward,
@@ -2099,11 +2104,25 @@ async function bulkDelete(paths: string[]) {
 }
 
 async function savePane2(): Promise<boolean> {
-  if (!pane2Path || pane2Saving || !editor2) return true;
-  pane2Saving = true;
+  const waited = pane2Saving !== null; // see save()
+  while (pane2Saving) await pane2Saving;
+  if (waited && !pane2Dirty) return true;
+  if (!pane2Path || !editor2) return true;
+  const run = writePane2(pane2Path, editor2);
+  pane2Saving = run;
   try {
-    void api.snapshotFile(pane2Path, editor2.text).catch(() => {}); // see save()
-    const result = await api.writeFile(pane2Path, editor2.text, pane2Mtime);
+    return await run;
+  } finally {
+    pane2Saving = null;
+  }
+}
+
+async function writePane2(path: string, ed: Editor): Promise<boolean> {
+  const doc = ed.view.state.doc;
+  try {
+    void api.snapshotFile(path, ed.text).catch(() => {}); // see save()
+    const result = await api.writeFile(path, ed.text, pane2Mtime);
+    if (pane2Path !== path) return !result.conflict; // closed meanwhile
     if (result.conflict) {
       showIssue("the split-pane file changed on disk while you were editing it", [
         {
@@ -2118,18 +2137,19 @@ async function savePane2(): Promise<boolean> {
       return false;
     }
     pane2Mtime = result.mtime;
-    noteConversion(pane2Path, result.converted_from);
-    if (pane2Dirty) {
+    noteConversion(path, result.converted_from);
+    if (ed.view.state.doc !== doc) {
+      window.clearTimeout(pane2SaveTimer);
+      pane2SaveTimer = window.setTimeout(() => void savePane2(), 900);
+    } else if (pane2Dirty) {
       pane2Dirty = false;
       renderPane2Tabs(); // clear the unsaved dot
     }
-    if (pane2Path === configFilePath) await applyConfigFromDisk();
+    if (path === configFilePath) await applyConfigFromDisk();
     return true;
   } catch (err) {
     showIssue(`save failed (split pane): ${err}`, [{ label: "ok", run: hideIssue }]);
     return false;
-  } finally {
-    pane2Saving = false;
   }
 }
 
@@ -2137,8 +2157,10 @@ async function reloadPane2() {
   if (!pane2Path || !editor2) return;
   const file = await readDoc(pane2Path);
   pane2Mtime = file.mtime;
-  pane2Dirty = false;
   editor2.replaceContent(file.content);
+  pane2Dirty = false; // see onFsChanged
+  window.clearTimeout(pane2SaveTimer);
+  renderPane2Tabs();
 }
 
 function emptyPane2() {
@@ -2669,17 +2691,31 @@ function openScratchpad() {
 }
 
 async function save(): Promise<boolean> {
-  if (!currentPath || saving || viewingImage || viewingAudio || viewingPdf)
-    return true;
-  saving = true;
+  // over a slow connection the user can type, or leave, while a save is still
+  // running: let it finish, then save what it missed
+  const waited = saving !== null;
+  while (saving) await saving;
+  if (waited && !dirty) return true;
+  if (!currentPath || viewingImage || viewingAudio || viewingPdf) return true;
+  const run = writeCurrent(currentPath);
+  saving = run;
+  try {
+    return await run;
+  } finally {
+    saving = null;
+  }
+}
+
+async function writeCurrent(path: string): Promise<boolean> {
+  const doc = editor.view.state.doc;
   try {
     // record a version before overwriting. The backend throttles and skips
     // unchanged content, and a failure here must never stop the save — the
     // whole point is that it costs the user nothing.
-    void api.snapshotFile(currentPath, editor.text).catch(() => {});
-    const result = await api.writeFile(currentPath, editor.text, currentMtime);
+    void api.snapshotFile(path, editor.text).catch(() => {});
+    const result = await api.writeFile(path, editor.text, currentMtime);
+    if (currentPath !== path) return !result.conflict; // closed meanwhile
     if (result.conflict) {
-      const path = currentPath;
       showIssue("this file changed on disk while you were editing it", [
         {
           label: "overwrite with mine",
@@ -2699,16 +2735,15 @@ async function save(): Promise<boolean> {
       return false;
     }
     currentMtime = result.mtime;
-    dirty = false;
-    noteConversion(currentPath, result.converted_from);
-    if (currentPath === configFilePath) await applyConfigFromDisk();
+    if (editor.view.state.doc === doc) dirty = false;
+    else scheduleAutosave(); // typed during the save: that part isn't stored yet
+    noteConversion(path, result.converted_from);
+    if (path === configFilePath) await applyConfigFromDisk();
     updateStatus();
     return true;
   } catch (err) {
     showIssue(`save failed: ${err}`, [{ label: "ok", run: hideIssue }]);
     return false;
-  } finally {
-    saving = false;
   }
 }
 
@@ -2759,6 +2794,8 @@ async function onFsChanged(paths: string[]) {
     const file = await readDoc(currentPath);
     currentMtime = file.mtime;
     editor.replaceContent(file.content);
+    dirty = false; // that wasn't the user typing: nothing to write back
+    window.clearTimeout(autosaveTimer);
     updateStatus();
   } else {
     const path = currentPath;
@@ -3302,6 +3339,7 @@ const imageResolver = (getBase: () => string | null) => async (
     // not URI-encoded — use as-is
   }
   const baseFile = getBase();
+  await treeReady; // at launch the note is up before the folder is read
   const dir = baseFile ? parentOf(baseFile) : root;
   if (dir === null) return null;
   const candidates = t.startsWith("/") ? [t] : [`${dir}/${t}`, ...(root ? [`${root}/${t}`] : [])];
@@ -3354,19 +3392,31 @@ function timestamp(): string {
 
 /** Save a pasted clipboard image into the notes folder; returns the file
  * name to embed, or null. */
-async function importImageBlob(blob: File): Promise<string | null> {
+async function importImageBlob(blob: Blob): Promise<string | null> {
   const dest = imageDestDir();
   if (!dest) return null;
   try {
-    const ext = (blob.type.split("/")[1] ?? "png").replace("jpeg", "jpg").replace(/\+.*$/, "");
-    const b64 = await blobToBase64(blob);
-    const path = await api.writeBase64(dest, `pasted-${timestamp()}.${ext}`, b64);
+    if (!platform.isTauri) blob = await portable(blob);
+    const ext = (blob.type.split("/")[1] || "png").replace("jpeg", "jpg").replace(/\+.*$/, "");
+    const name = pastedName(ext);
+    const path = platform.isTauri
+      ? await api.writeBase64(dest, name, await blobToBase64(blob))
+      : await api.queueImage(dest, name, blob);
     await refreshTree();
     return path.split("/").pop()!;
   } catch (err) {
     showIssue(`image paste failed: ${err}`, [{ label: "ok", run: hideIssue }]);
     return null;
   }
+}
+
+/** A name no other pasted image has: several can land in the same second. */
+function pastedName(ext: string): string {
+  const stamp = `pasted-${timestamp()}`;
+  const taken = (name: string) => allFiles.some((f) => baseName(f.path) === name);
+  let name = `${stamp}.${ext}`;
+  for (let n = 2; taken(name); n++) name = `${stamp}-${n}.${ext}`;
+  return name;
 }
 
 /** Desktop paste fallback: WebKitGTK hands the editor an empty paste event
@@ -3384,6 +3434,16 @@ async function importNativeImage(): Promise<string | null> {
     return null;
   }
 }
+
+/** What the editor tries when a paste event has no image file in it. */
+const pasteFallback = platform.isTauri
+  ? { importNativeImage }
+  : {
+      onPasteFailed: () =>
+        showIssue("there was nothing to paste, or this app isn't allowed to read it", [
+          { label: "ok", run: hideIssue },
+        ]),
+    };
 
 /** Native file drop: copy the file into the assets folder (config.image_dir)
  * and, when dropped on an open note, insert an embed at the drop point. Images
@@ -4057,7 +4117,8 @@ async function openRoot(path: string) {
     await closeSplit();
     closeCurrent();
   }
-  const treeReady = refreshTree();
+  const ready = refreshTree();
+  treeReady = ready.catch(() => {});
   invalidateNotesMeta();
   if (!currentPath) void renderWelcome(); // empty screen reflects the new folder
   // watcher setup and the config write don't gate anything the user sees —
@@ -4070,7 +4131,7 @@ async function openRoot(path: string) {
     config.recent_roots = recents;
     void api.saveConfig(config);
   }
-  await treeReady;
+  await ready;
 }
 
 async function openFirstFile() {
@@ -4584,7 +4645,7 @@ async function init() {
     openExternal: (url) => void openUrl(url),
     resolveImage: imageResolver(() => currentPath),
     importImageBlob,
-    importNativeImage,
+    ...pasteFallback,
     onNavBack: goBack,
     onNavForward: goForward,
     blockRender: blockRenderRuntime,
@@ -4811,6 +4872,19 @@ async function init() {
   );
 
   await listenFsChanged((paths) => void onFsChanged(paths));
+  if (!platform.isTauri) {
+    // a save that failed for want of a connection
+    window.addEventListener("online", () => {
+      if (dirty) void save();
+      if (pane2Dirty) void savePane2();
+    });
+    window.addEventListener(UPLOAD_REFUSED, (e) => {
+      const { path, why } = (e as CustomEvent<{ path: string; why: string }>).detail;
+      showIssue(`${baseName(path)} is only on this device, Dropbox refused it: ${why}`, [
+        { label: "ok", run: hideIssue },
+      ]);
+    });
+  }
   await onDragDrop((paths, position) => void handleFileDrop(paths, position));
 
   renderTabs();

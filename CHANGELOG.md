@@ -36,6 +36,14 @@ move over from `pt` the first time it runs; nothing is deleted. The `.rpm` and
 - Phone key bar redesigned: a floating pill with find, previous/next, hide
   keyboard, undo/redo, and a ⌘ menu with command search.
 - New icons: Material Symbols throughout, with their names underneath.
+- Phone and web: much less waiting. The file list and notes you have opened
+  before appear at once from the device, and changes from other devices are
+  picked up in the background and when you return to the app.
+- Phone and web: a pasted image shows immediately and uploads in the
+  background, even if the app is closed before it finishes. Pasting works for
+  images iOS doesn't hand over as files, for several photos at once, and for
+  HEIC (saved as JPEG).
+- Text typed while a slow save was still running could go unsaved. Fixed.
 - Press and hold a file, folder, or tab on a phone for the menu a right-click
   gives: rename, delete, move, duplicate…
 

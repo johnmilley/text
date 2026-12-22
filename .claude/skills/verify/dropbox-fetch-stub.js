@@ -65,6 +65,8 @@
       FILES[argObj.path] = await new Response(init.body).text();
       return json(fileMeta(argObj.path));
     }
+    if (url.includes("files/create_folder"))
+      return json({ metadata: folderMeta(JSON.parse(init.body).path) });
     if (url.includes("files/get_metadata")) return json(fileMeta(JSON.parse(init.body).path));
     return json({});
   };

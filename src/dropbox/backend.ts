@@ -10,9 +10,14 @@
  * upload is rejected and the caller gets `conflict: true`, exactly like the
  * desktop mtime check but enforced server-side.
  *
- * Search/backlinks/dataview run client-side over a rev-keyed content cache:
- * one recursive folder listing tells us which files changed; only those are
- * re-downloaded.
+ * Nothing the user taps waits for the network when it can be helped: the tree
+ * comes from a local listing (listing.ts), notes and images from rev-keyed
+ * caches, and Dropbox is asked in the background whether any of it moved on.
+ * When it did, a FS_CHANGED event goes out and the app reacts exactly as the
+ * desktop does to its file watcher.
+ *
+ * Search/backlinks/dataview run client-side over the same content cache; only
+ * files whose rev changed are re-downloaded.
  */
 
 import type {
@@ -27,7 +32,10 @@ import type {
   WindowInit,
   WriteResult,
 } from "../api";
+import { FS_CHANGED, UPLOAD_REFUSED } from "./events";
 import * as dbx from "./client";
+import * as listing from "./listing";
+import * as media from "./media";
 import * as store from "./store";
 import { decode, encode, type Format, UTF8 } from "./encoding";
 import { loadConfigLocal, saveConfigLocal } from "./config";
@@ -79,8 +87,6 @@ const baseName = (p: string): string => p.slice(p.lastIndexOf("/") + 1);
 const parentOf = (p: string): string => p.slice(0, p.lastIndexOf("/"));
 const relTo = (root: string, path: string): string =>
   path.slice(norm(root).length).replace(/^\//, "");
-const hasHiddenSegment = (rel: string): boolean =>
-  rel.split("/").some((s) => s.startsWith("."));
 
 // ------------------------------------------------------- rev/content cache
 
@@ -101,36 +107,37 @@ function encodeFor(path: string, text: string): { body: BodyInit; convertedFrom:
   return { body: encode(text, formats.get(key)!)! as BodyInit, convertedFrom: format.encoding };
 }
 
-interface CachedText {
-  rev: string;
-  text: string;
-  mtime: number;
-  path: string; // display path
-  size: number;
-}
+type CachedText = Omit<store.CachedRow, "pathLower">;
 /** path_lower → downloaded content, reused until the rev changes. */
 const contentCache = new Map<string, CachedText>();
 
+/** path_lower → rev of notes opened from the cache and not yet confirmed. */
+const unconfirmed = new Map<string, string>();
+
+/** Note what we now know about a file, with its text when we have that. */
 function remember(meta: dbx.FileMetadata, text?: string): void {
   const mtime = dbx.mtimeOf(meta);
   revCache.set(meta.path_lower, { rev: meta.rev, mtime });
+  listing.put({ ...meta, ".tag": "file" });
   if (text !== undefined && isTextName(meta.name)) {
+    unconfirmed.delete(meta.path_lower);
     const row = {
       rev: meta.rev,
       text,
       mtime,
       path: meta.path_display,
       size: meta.size,
+      format: formats.get(meta.path_lower) ?? UTF8,
     };
     contentCache.set(meta.path_lower, row);
     void store.putFile({ pathLower: meta.path_lower, ...row });
   }
 }
 
+/** Drop the cached copy of a path and everything under it. */
 function forget(pathLower: string): void {
-  // a rename/delete invalidates the path and everything under it
   const prefix = `${pathLower}/`;
-  for (const map of [revCache, contentCache]) {
+  for (const map of [revCache, contentCache, unconfirmed]) {
     for (const key of map.keys()) {
       if (key === pathLower || key.startsWith(prefix)) map.delete(key);
     }
@@ -138,40 +145,78 @@ function forget(pathLower: string): void {
   void store.deletePrefix(pathLower);
 }
 
+listing.bind(
+  (row) => void revCache.set(row.path_lower, { rev: row.rev, mtime: dbx.mtimeOf(row) }),
+  forget,
+);
+
 const isFileMeta = (m: dbx.EntryMetadata | null): m is dbx.FileMetadata & { ".tag": "file" } =>
   m !== null && m[".tag"] !== "folder";
 
-const cacheable = (rootN: string, e: dbx.DeltaMetadata): e is dbx.FileMetadata & { ".tag": "file" } =>
-  e[".tag"] === "file" &&
-  isTextName(e.name) &&
-  e.size <= SEARCH_MAX_BYTES &&
-  !hasHiddenSegment(relTo(rootN, e.path_display));
+/** Tell the app about files that changed on Dropbox (see platform.ts). */
+function announce(paths: string[]): void {
+  if (paths.length) window.dispatchEvent(new CustomEvent(FS_CHANGED, { detail: paths }));
+}
+
+/** Catch the listing up and announce what other devices did. */
+async function catchUp(l: listing.Listing): Promise<void> {
+  const changed = new Set(await listing.sync(l));
+  for (const [key, rev] of unconfirmed) {
+    if (!key.startsWith(l.prefix)) continue;
+    unconfirmed.delete(key);
+    const row = l.rows.get(key);
+    if (row?.[".tag"] === "file" && row.rev !== rev) changed.add(row.path_display);
+  }
+  announce([...changed]);
+}
+
+/** A cached answer was just given for `path`: check it behind the scenes. */
+function confirm(path: string): void {
+  const key = path.toLowerCase();
+  const l = listing.covering(key);
+  const check = async () => {
+    if (l) return catchUp(l);
+    const known = revCache.get(key)?.rev;
+    const meta = await dbx.getMetadataOrNull(path);
+    if (revCache.get(key)?.rev !== known) return; // saved in the meantime
+    if (isFileMeta(meta)) {
+      unconfirmed.delete(key);
+      if (meta.rev === known) return;
+      remember(meta);
+    } else forget(key);
+    announce([path]);
+  };
+  check().catch(() => {}); // offline: the cached copy is what there is
+}
+
+/** The cached text of a file, unless it is known to have changed since. */
+async function cachedText(key: string): Promise<CachedText | null> {
+  const row = contentCache.get(key) ?? (await store.getFile(key));
+  if (!row?.format) return null; // how it is stored must be known to save it
+  const known = revCache.get(key);
+  return !known || known.rev === row.rev ? row : null;
+}
 
 let hydrated: Promise<void> | null = null;
 /** Load the persisted cache into memory once per session. */
 const hydrate = (): Promise<void> =>
   (hydrated ??= store.loadAllFiles().then((rows) => {
-    for (const r of rows) {
-      if (!contentCache.has(r.pathLower)) {
-        contentCache.set(r.pathLower, {
-          rev: r.rev,
-          text: r.text,
-          mtime: r.mtime,
-          path: r.path,
-          size: r.size,
-        });
-      }
+    for (const { pathLower, ...row } of rows) {
+      if (!contentCache.has(pathLower)) contentCache.set(pathLower, row);
     }
   }));
 
-async function downloadStale(files: (dbx.FileMetadata & { ".tag": "file" })[]): Promise<void> {
+async function downloadStale(files: listing.FileRow[]): Promise<void> {
   const stale = files.filter((f) => contentCache.get(f.path_lower)?.rev !== f.rev);
   let next = 0;
   const worker = async () => {
     while (next < stale.length) {
       const f = stale[next++];
       const { resp, meta } = await dbx.download(f.path_lower);
-      const { text, format } = decode(await resp.arrayBuffer());
+      const buf = await resp.arrayBuffer();
+      // saved from here while it was downloading: ours is newer
+      if (contentCache.get(f.path_lower)?.rev === revCache.get(f.path_lower)?.rev) continue;
+      const { text, format } = decode(buf);
       formats.set(meta.path_lower, format);
       remember(meta, text);
     }
@@ -179,58 +224,30 @@ async function downloadStale(files: (dbx.FileMetadata & { ".tag": "file" })[]): 
   await Promise.all(Array.from({ length: Math.min(6, stale.length) }, worker));
 }
 
-/**
- * Make the content cache current for every text file under root and return
- * them. Persisted rows (IndexedDB) survive reloads, and a saved list_folder
- * cursor turns "list the whole vault" into "what changed since last time" —
- * so after the first full sync, a search costs one delta call and only
- * changed files are re-downloaded.
- */
+/** The current text of every searchable file under root. */
 async function ensureTexts(root: string): Promise<CachedText[]> {
-  const rootN = norm(root);
-  await hydrate();
-
-  const cursor = await store.getCursor(rootN.toLowerCase());
-  let synced = false;
-  if (cursor) {
-    try {
-      const delta = await dbx.listFolderContinue(cursor);
-      for (const e of delta.entries) {
-        if (e[".tag"] === "deleted") {
-          contentCache.delete(e.path_lower);
-          revCache.delete(e.path_lower);
-          void store.deletePrefix(e.path_lower);
-        }
-      }
-      await downloadStale(delta.entries.filter((e) => cacheable(rootN, e)));
-      await store.setCursor(rootN.toLowerCase(), delta.cursor);
-      synced = true;
-    } catch {
-      await store.clearCursor(rootN.toLowerCase()); // expired/invalid → full list
+  const l = listing.open(norm(root));
+  await Promise.all([l.loaded, hydrate()]);
+  const offline = (e: unknown) => {
+    // without a connection, search what is on the device
+    if (!l.cursor || !(e instanceof TypeError)) throw e;
+  };
+  await catchUp(l).catch(offline);
+  for (const key of contentCache.keys()) {
+    if (key.startsWith(l.prefix) && !l.rows.has(key)) {
+      contentCache.delete(key);
+      void store.deleteFile(key);
     }
   }
-  if (!synced) {
-    const { entries, cursor: fresh } = await dbx.listFolderFull(rootN, true);
-    const wanted = entries.filter((e) => cacheable(rootN, e));
-    // drop rows for files that no longer exist under this root
-    const live = new Set(wanted.map((f) => f.path_lower));
-    const prefix = `${rootN.toLowerCase()}/`;
-    for (const key of contentCache.keys()) {
-      if (key.startsWith(prefix) && !live.has(key)) {
-        contentCache.delete(key);
-        void store.deleteFile(key);
-      }
-    }
-    await downloadStale(wanted);
-    await store.setCursor(rootN.toLowerCase(), fresh);
-  }
-
-  const prefix = `${rootN.toLowerCase()}/`;
-  const out: CachedText[] = [];
-  for (const [key, row] of contentCache) {
-    if (key.startsWith(prefix)) out.push(row);
-  }
-  return out;
+  const files = [...l.rows.values()].filter(
+    (e): e is listing.FileRow =>
+      e[".tag"] === "file" &&
+      isTextName(e.name) &&
+      e.size <= SEARCH_MAX_BYTES &&
+      !e.name.startsWith("."),
+  );
+  await downloadStale(files).catch(offline);
+  return files.flatMap((f) => contentCache.get(f.path_lower) ?? []);
 }
 
 // ---------------------------------------------------------------- backend
@@ -241,6 +258,7 @@ async function writeFile(
   expectedMtime: number | null,
 ): Promise<WriteResult> {
   const p = norm(path);
+  listing.touch(p.toLowerCase()); // a sync that overlaps this must not see it as foreign
   const { body, convertedFrom } = encodeFor(p, content);
   let mode: dbx.UploadMode;
   const known = revCache.get(p.toLowerCase());
@@ -253,6 +271,7 @@ async function writeFile(
     if (!isFileMeta(meta)) {
       mode = "add"; // deleted (or never existed) underneath us: (re)create
     } else if (dbx.mtimeOf(meta) !== expectedMtime) {
+      remember(meta); // so "reload from disk" fetches theirs
       return { mtime: dbx.mtimeOf(meta), conflict: true, converted_from: null };
     } else {
       mode = { ".tag": "update", update: meta.rev };
@@ -265,82 +284,99 @@ async function writeFile(
   } catch (e) {
     if (e instanceof dbx.DropboxError && dbx.hasTag(e.error, "conflict")) {
       const now = await dbx.getMetadataOrNull(p);
+      if (isFileMeta(now)) remember(now); // so "reload from disk" fetches theirs
+      else forget(p.toLowerCase());
       return {
         mtime: isFileMeta(now) ? dbx.mtimeOf(now) : 0,
         conflict: true,
         converted_from: null,
       };
     }
+    // it may have arrived even though the answer didn't: trust nothing local
+    revCache.delete(p.toLowerCase());
+    contentCache.delete(p.toLowerCase());
+    void store.deleteFile(p.toLowerCase());
     throw e;
   }
 }
 
 // --------------------------------------------------------- folder orders
 
-/** `.corkboard` file metas seen by the last listTree, keyed by root. */
-const corkMetas = new Map<string, (dbx.FileMetadata & { ".tag": "file" })[]>();
-/** path_lower → parsed order, reused until the file's rev changes. */
-const corkCache = new Map<string, { rev: string; order: string[] }>();
-
 /**
  * Per-folder manual orders (the corkboard mod's `.corkboard` files), dir
- * path → ordered names. Piggybacks on listTree — the recursive listing
- * already reports every `.corkboard` — so only files whose rev changed are
- * downloaded. Call after listTree (refreshTree in main.ts does).
+ * path → ordered names. The listing carries every `.corkboard`, so only ones
+ * whose rev changed are downloaded.
  */
 async function folderOrders(root: string): Promise<Record<string, string[]>> {
-  const rootN = norm(root);
+  const l = listing.open(norm(root));
+  await l.loaded;
   const out: Record<string, string[]> = {};
-  for (const m of corkMetas.get(rootN.toLowerCase()) ?? []) {
-    let hit = corkCache.get(m.path_lower);
-    if (!hit || hit.rev !== m.rev) {
-      hit = { rev: m.rev, order: [] };
-      try {
-        const parsed: unknown = JSON.parse(await (await dbx.download(m.path_lower)).resp.text());
-        const names = (parsed as { order?: unknown }).order;
-        if (Array.isArray(names)) {
-          hit.order = names.filter((n): n is string => typeof n === "string");
-        }
-      } catch {
-        // unreadable/malformed — treat as no order
+  const read = async (m: listing.Row) => {
+    if (m[".tag"] !== "file" || m.name !== ".corkboard") return;
+    try {
+      let text = (await cachedText(m.path_lower))?.text;
+      if (text === undefined) {
+        const { resp, meta } = await dbx.download(m.path_lower);
+        text = await resp.text();
+        remember(meta, text);
       }
-      corkCache.set(m.path_lower, hit);
-    }
-    if (hit.order.length) {
+      const names = (JSON.parse(text) as { order?: unknown }).order;
+      const order = Array.isArray(names)
+        ? names.filter((n): n is string => typeof n === "string")
+        : [];
       // key by the same strings the tree uses: the root as passed in, or a
       // subfolder's path_display
-      const parentLower = parentOf(m.path_lower);
-      out[parentLower === rootN.toLowerCase() ? rootN : parentOf(m.path_display)] = hit.order;
+      const top = `${parentOf(m.path_lower)}/` === l.prefix;
+      if (order.length) out[top ? norm(root) : parentOf(m.path_display)] = order;
+    } catch {
+      // unreadable/malformed — treat as no order
     }
-  }
+  };
+  await Promise.all([...l.rows.values()].map(read));
   return out;
 }
 
+/** Show a pasted image in the tree, folder and all, before it is uploaded. */
+function addPending(rows: Map<string, listing.Row>, prefix: string, p: media.Pending): void {
+  let path = p.path;
+  let lower = path.toLowerCase();
+  if (!lower.startsWith(prefix) || rows.has(lower)) return;
+  rows.set(lower, {
+    ".tag": "file",
+    name: baseName(path),
+    path_display: path,
+    path_lower: lower,
+    rev: "",
+    size: p.bytes.byteLength,
+    server_modified: new Date(p.added).toISOString(),
+  });
+  while ((lower = parentOf(lower)).startsWith(prefix) && !rows.has(lower)) {
+    path = parentOf(path);
+    rows.set(lower, {
+      ".tag": "folder",
+      name: baseName(path),
+      path_display: path,
+      path_lower: lower,
+    });
+  }
+}
+
+/** The tree as last known, at once; what changed since follows as an event.
+ * Only a folder never seen before has to be waited for. */
 async function listTree(root: string): Promise<Entry[]> {
   const rootN = norm(root);
-  const entries = await dbx.listFolderAll(rootN, true);
-  // remember the corkboard order files (hidden, so filtered out below) that
-  // sit in *visible* folders — folderOrders reads them
-  corkMetas.set(
-    rootN.toLowerCase(),
-    entries.filter(
-      (e): e is dbx.FileMetadata & { ".tag": "file" } =>
-        e[".tag"] === "file" &&
-        e.name === ".corkboard" &&
-        !hasHiddenSegment(relTo(rootN, parentOf(e.path_display))),
-    ),
-  );
+  const l = listing.open(rootN);
+  await Promise.all([l.loaded, media.restore()]);
+  if (l.cursor) void catchUp(l).catch(() => {});
+  else await catchUp(l);
+
+  const rows = new Map(l.rows);
+  for (const p of media.waiting()) addPending(rows, l.prefix, p);
+
   const dirs = new Map<string, Entry>();
   const top: Entry = { name: "", path: rootN, is_dir: true, mtime: 0, children: [] };
   dirs.set(rootN.toLowerCase(), top);
-  // a recursive list_folder of "/x" includes "/x" itself — that's `top`,
-  // not a child; keeping it would shadow top in the map and orphan the tree
-  const visible = entries.filter(
-    (e) =>
-      e.path_lower !== rootN.toLowerCase() &&
-      !hasHiddenSegment(relTo(rootN, e.path_display)),
-  );
-  for (const e of visible) {
+  for (const e of rows.values()) {
     if (e[".tag"] === "folder") {
       dirs.set(e.path_lower, {
         name: e.name,
@@ -351,18 +387,17 @@ async function listTree(root: string): Promise<Entry[]> {
       });
     }
   }
-  for (const e of visible) {
-    const parent = dirs.get(parentOf(e.path_lower) || rootN.toLowerCase());
-    if (!parent) continue; // parent under a hidden dir
+  for (const e of rows.values()) {
+    const parent = dirs.get(parentOf(e.path_lower));
+    if (!parent || e.name.startsWith(".")) continue;
     if (e[".tag"] === "folder") {
       parent.children!.push(dirs.get(e.path_lower)!);
     } else if (isVisibleFile(e.name)) {
-      remember(e as dbx.FileMetadata);
       parent.children!.push({
         name: e.name,
         path: e.path_display,
         is_dir: false,
-        mtime: dbx.mtimeOf(e as dbx.FileMetadata),
+        mtime: dbx.mtimeOf(e),
         children: null,
       });
     }
@@ -400,12 +435,67 @@ const bytesFromB64 = (b64: string): Uint8Array => {
  * readHistory can fetch the right revision. */
 const revsByTs = new Map<string, string>();
 
+/** Upload pasted images that are still waiting. */
+const sendPending = (): Promise<void> =>
+  media.flush(
+    (meta) => remember(meta),
+    (path, why) =>
+      window.dispatchEvent(new CustomEvent(UPLOAD_REFUSED, { detail: { path, why } })),
+  );
+
+/** Before a file operation Dropbox has to know about the files involved. */
+async function settlePending(path: string): Promise<void> {
+  const key = norm(path).toLowerCase();
+  const involved = () =>
+    [...media.waiting()].some((p) => `${p.path.toLowerCase()}/`.startsWith(`${key}/`));
+  if (involved()) await sendPending();
+  if (involved()) throw new Error("an image here is still waiting to upload");
+}
+
+/** An image's bytes: from the outbox, the cache, or Dropbox. */
+async function readBytes(path: string): Promise<{ bytes: ArrayBuffer; mtime: number }> {
+  const p = norm(path);
+  const key = p.toLowerCase();
+  await Promise.all([listing.allLoaded(), media.restore()]);
+  const unsent = media.find(key);
+  if (unsent) return { bytes: unsent.bytes, mtime: Math.floor(unsent.added / 1000) };
+  const known = revCache.get(key);
+  const hit = known && (await media.cached(known.rev));
+  if (hit) return { bytes: hit, mtime: known.mtime };
+  const { resp, meta } = await dbx.download(p);
+  const bytes = await resp.arrayBuffer();
+  remember(meta);
+  void media.keep(meta.rev, bytes);
+  return { bytes, mtime: dbx.mtimeOf(meta) };
+}
+
+/** Pasted image: usable at once, uploaded in the background. */
+export async function queueImage(destDir: string, name: string, blob: Blob): Promise<string> {
+  const path = joinPath(destDir, name);
+  await media.add(path, await blob.arrayBuffer());
+  void sendPending();
+  return path;
+}
+
+let watched: string | null = null;
+
 export const dropboxBackend: Backend = {
   listTree,
   folderOrders,
   writeFile,
 
   readFile: async (path, encoding) => {
+    const key = norm(path).toLowerCase();
+    // a chosen encoding needs the bytes; otherwise the cached text will do
+    const hit = encoding ? null : await cachedText(key);
+    if (hit) {
+      contentCache.set(key, hit);
+      revCache.set(key, { rev: hit.rev, mtime: hit.mtime });
+      formats.set(key, hit.format!);
+      unconfirmed.set(key, hit.rev);
+      confirm(norm(path));
+      return { content: hit.text, mtime: hit.mtime, ...hit.format! } satisfies FileContent;
+    }
     const { resp, meta } = await dbx.download(norm(path));
     const { text: content, format } = decode(await resp.arrayBuffer(), encoding);
     formats.set(norm(path).toLowerCase(), format);
@@ -439,21 +529,27 @@ export const dropboxBackend: Backend = {
   moveFile: (from, to) => dropboxBackend.renamePath(from, to),
 
   readImage: async (path) => {
-    const { resp, meta } = await dbx.download(norm(path));
-    remember(meta);
-    return {
-      base64: b64FromBytes(await resp.arrayBuffer()),
-      mtime: dbx.mtimeOf(meta),
-    } satisfies ImageContent;
+    const { bytes, mtime } = await readBytes(path);
+    return { base64: b64FromBytes(bytes), mtime } satisfies ImageContent;
   },
 
   statMtime: async (path) => {
-    const meta = await dbx.getMetadata(norm(path));
+    const p = norm(path);
+    const unsent = media.find(p.toLowerCase());
+    if (unsent) return Math.floor(unsent.added / 1000);
+    const known = revCache.get(p.toLowerCase());
+    if (known) {
+      confirm(p);
+      return known.mtime;
+    }
+    const meta = await dbx.getMetadata(p);
     if (!isFileMeta(meta)) throw new Error(`${path} is a folder`);
     return dbx.mtimeOf(meta);
   },
 
   createFile: async (path) => {
+    const key = norm(path).toLowerCase();
+    if (listing.covering(key)?.rows.has(key)) throw new Error(`${path} already exists`);
     try {
       remember(await dbx.upload(norm(path), "", "add"), "");
     } catch (e) {
@@ -465,8 +561,14 @@ export const dropboxBackend: Backend = {
   },
 
   createDir: async (path) => {
+    const key = norm(path).toLowerCase();
+    if (listing.covering(key)?.rows.get(key)?.[".tag"] === "folder") return;
     try {
-      await dbx.rpc("files/create_folder_v2", { path: norm(path), autorename: false });
+      const { metadata } = await dbx.rpc<{ metadata: dbx.FolderMetadata }>(
+        "files/create_folder_v2",
+        { path: norm(path), autorename: false },
+      );
+      listing.put({ ...metadata, ".tag": "folder" });
     } catch (e) {
       // mkdir -p semantics: an existing folder is fine
       if (e instanceof dbx.DropboxError && dbx.hasTag(e.error, "conflict")) return;
@@ -475,7 +577,8 @@ export const dropboxBackend: Backend = {
   },
 
   renamePath: async (from, to) => {
-    await dbx.rpc("files/move_v2", {
+    await settlePending(from);
+    const { metadata } = await dbx.rpc<{ metadata: dbx.EntryMetadata }>("files/move_v2", {
       from_path: norm(from),
       to_path: norm(to),
       autorename: false,
@@ -483,14 +586,19 @@ export const dropboxBackend: Backend = {
     const was = formats.get(norm(from).toLowerCase());
     if (was) formats.set(norm(to).toLowerCase(), was);
     forget(norm(from).toLowerCase());
+    if (metadata[".tag"] === "file") remember(metadata);
+    listing.move(norm(from).toLowerCase(), metadata);
   },
 
   copyPath: async (src, destDir) => {
+    await settlePending(src);
     const res = await dbx.rpc<{ metadata: dbx.EntryMetadata }>("files/copy_v2", {
       from_path: norm(src),
       to_path: joinPath(destDir, baseName(norm(src))),
       autorename: true,
     });
+    if (isFileMeta(res.metadata)) remember(res.metadata);
+    else listing.put(res.metadata); // what is inside arrives with the next sync
     return res.metadata.path_display;
   },
 
@@ -512,32 +620,38 @@ export const dropboxBackend: Backend = {
   trashPath: async (path) => {
     // delete_v2 goes to Dropbox's trash — recoverable for 30 days, like the
     // desktop's native trash
+    const key = norm(path).toLowerCase();
+    if (media.find(key)) {
+      await sendPending();
+      if (media.find(key)) return media.discard(key); // never reached Dropbox
+    } else await settlePending(path);
     await dbx.rpc("files/delete_v2", { path: norm(path) });
-    forget(norm(path).toLowerCase());
+    forget(key);
+    listing.remove(key);
   },
 
-  readBase64: async (path) => {
-    const { resp, meta } = await dbx.download(norm(path));
-    remember(meta);
-    return b64FromBytes(await resp.arrayBuffer());
-  },
+  readBase64: async (path) => b64FromBytes((await readBytes(path)).bytes),
 
   writeTextFile: async (path, content) => {
+    listing.touch(norm(path).toLowerCase());
     remember(await dbx.upload(norm(path), encodeFor(norm(path), content).body, "overwrite"), content);
   },
 
   copyFile: async (src, dest) => {
+    await settlePending(src);
     // desktop fs::copy overwrites; Dropbox copy won't, so clear the way first
     try {
       await dbx.rpc("files/delete_v2", { path: norm(dest) });
     } catch (e) {
       if (!(e instanceof dbx.DropboxError && dbx.hasTag(e.error, "not_found"))) throw e;
     }
-    await dbx.rpc("files/copy_v2", {
+    forget(norm(dest).toLowerCase());
+    const { metadata } = await dbx.rpc<{ metadata: dbx.EntryMetadata }>("files/copy_v2", {
       from_path: norm(src),
       to_path: norm(dest),
       autorename: false,
     });
+    if (isFileMeta(metadata)) remember(metadata);
   },
 
   searchText: async (root, query, opts) => {
@@ -670,8 +784,19 @@ export const dropboxBackend: Backend = {
   loadConfig: async (): Promise<Config> => loadConfigLocal(),
   saveConfig: async (config) => saveConfigLocal(config),
 
-  watchRoot: async () => {
-    // no push notifications over HTTP; the rev checks in ensureTexts and
-    // writeFile keep us consistent. (Phase 3 could poll list_folder cursors.)
+  // Dropbox can't push to a web page, so look whenever the user comes back to
+  // the app; opening a note or switching tabs checks as well (see confirm).
+  watchRoot: async (root) => {
+    const first = watched === null;
+    watched = norm(root);
+    void sendPending();
+    if (!first) return;
+    const look = () => {
+      if (document.visibilityState !== "visible") return;
+      void catchUp(listing.open(watched!)).catch(() => {});
+      void sendPending();
+    };
+    document.addEventListener("visibilitychange", look);
+    window.addEventListener("online", look);
   },
 };

@@ -305,6 +305,10 @@ export const overwriteBase64 = (path: string, base64: string) =>
 export const importFile = (src: string, destDir: string) => backend.importFile(src, destDir);
 export const writeBase64 = (destDir: string, name: string, base64: string) =>
   backend.writeBase64(destDir, name, base64);
+/** Web only: store a pasted image and return its path right away; the upload
+ * happens in the background and survives the app being closed. */
+export const queueImage = (destDir: string, name: string, blob: Blob): Promise<string> =>
+  dropbox().then((m) => m.queueImage(destDir, name, blob));
 export const trashPath = (path: string) => backend.trashPath(path);
 
 // generic filesystem primitives for mods (see src/mods/types.ts, MOD_API.md)
