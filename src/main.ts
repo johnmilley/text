@@ -1384,7 +1384,7 @@ async function restoreSecondary(t: Tab) {
  * way tryRestoreSnap does for pane 1. */
 async function restorePane2Snap(s: Pane2Snap) {
   const onDisk = await api.statMtime(s.path).catch(() => null);
-  if (onDisk === null) {
+  if (onDisk === null && !s.dirty) {
     emptyPane2(); // the file vanished while this tab was backgrounded
     return;
   }
@@ -1396,7 +1396,7 @@ async function restorePane2Snap(s: Pane2Snap) {
     pane2Dirty = false;
     ensureEditor2().openDoc(file.content, s.path);
   } else {
-    pane2Mtime = onDisk;
+    pane2Mtime = s.dirty ? s.mtime : onDisk; // see tryRestoreSnap
     pane2Dirty = s.dirty;
     ensureEditor2().restoreSnapshot(s, s.path);
     if (s.dirty) {
@@ -1419,8 +1419,11 @@ async function tryRestoreSnap(t: Tab): Promise<boolean> {
   hidePdfView();
   editor.restoreSnapshot(s, t.path);
   currentPath = t.path;
-  currentMtime = onDisk;
+  // unsaved edits keep the mtime they were based on, so that saving them over
+  // a file that has changed since asks first
+  currentMtime = s.dirty ? (s.mtime === -1 ? null : s.mtime) : onDisk;
   dirty = s.dirty;
+  t.snap = undefined; // live again; stashActiveTab takes a new one
   if (s.dirty) scheduleAutosave();
   if (isTable(t.path) && tableMode) showTableView();
   else hideTableView();
@@ -1480,10 +1483,27 @@ async function newTab(path?: string) {
   await activateTab();
 }
 
+/** Can tab `i` go away without losing edits? A background tab whose save
+ * failed is brought forward first, so its prompt has something to refer to. */
+async function canCloseTab(i: number): Promise<boolean> {
+  if (i !== active && tabs[i].snap?.dirty) await switchTab(i);
+  return i !== active || canLeave();
+}
+
+/** The same for every tab but `spare`: stops at the first that can't go. */
+async function canCloseTabs(spare?: Tab): Promise<boolean> {
+  if (tab() !== spare && !(await canLeave())) return false;
+  for (;;) {
+    const i = tabs.findIndex((t, j) => j !== active && t !== spare && t.snap?.dirty);
+    if (i < 0) return true;
+    if (!(await canCloseTab(i))) return false;
+  }
+}
+
 async function closeTab(i: number) {
   if (!tabs[i]) return;
   // a failed/conflicted save keeps the tab open — closing would lose edits
-  if (i === active && dirty && !(await save()) && dirty) return;
+  if (!(await canCloseTab(i))) return;
   const path = tabs[i].path;
   if (path && isDraft(path)) void api.discardEmptyDraft(path).catch(() => {});
   tabs.splice(i, 1);
@@ -1508,9 +1528,8 @@ async function closeTab(i: number) {
 async function closeOtherTabs(i: number) {
   const keep = tabs[i];
   if (!keep) return;
+  if (!(await canCloseTabs(keep))) return;
   const wasActive = tabs[active] === keep;
-  // discarding the active tab with a failed save would lose edits
-  if (!wasActive && dirty && !(await save()) && dirty) return;
   tabs = [keep];
   active = 0;
   if (wasActive) renderTabs();
@@ -1521,7 +1540,7 @@ async function closeOtherTabs(i: number) {
 async function detachTab(i: number) {
   const t = tabs[i];
   if (!t) return;
-  if (i === active && dirty && !(await save()) && dirty) return;
+  if (!(await canCloseTab(i))) return;
   // moving the only tab out of a spawned window would leave it empty
   const emptiesSpawned = !isMain && tabs.length === 1;
   try {
@@ -1740,7 +1759,7 @@ async function setSplit(mode: "off" | "v" | "h") {
 /** Close the split pane and all of its tabs (flushing unsaved edits). False
  * if they could not be stored: the split stays open. */
 async function closeSplit(): Promise<boolean> {
-  if (!(await canLeavePane2())) return false;
+  if (!(await canClosePane2Tabs())) return false;
   window.clearTimeout(pane2SaveTimer);
   split = "off";
   pane2Tabs = [];
@@ -1829,6 +1848,7 @@ async function activatePane2Tab() {
     emptyPane2();
   } else if (t.snap && t.snap.path === t.path) {
     await restorePane2Snap(t.snap);
+    t.snap = undefined;
     if (!pane2Path) t.path = null; // vanished while parked
   } else if ((await api.statMtime(t.path).catch(() => null)) === null) {
     emptyPane2(); // the file is gone (deleted/moved while parked)
@@ -1865,9 +1885,24 @@ async function newPane2Tab(path?: string) {
   editor2?.focus();
 }
 
+/** canCloseTab and canCloseTabs for the split pane. */
+async function canClosePane2Tab(i: number): Promise<boolean> {
+  if (i !== pane2Active && pane2Tabs[i].snap?.dirty) await switchPane2Tab(i);
+  return i !== pane2Active || canLeavePane2();
+}
+
+async function canClosePane2Tabs(spare?: P2Tab): Promise<boolean> {
+  if (pane2Tabs[pane2Active] !== spare && !(await canLeavePane2())) return false;
+  for (;;) {
+    const i = pane2Tabs.findIndex((t, j) => j !== pane2Active && t !== spare && t.snap?.dirty);
+    if (i < 0) return true;
+    if (!(await canClosePane2Tab(i))) return false;
+  }
+}
+
 async function closePane2Tab(i: number) {
   if (!pane2Tabs[i]) return;
-  if (i === pane2Active && pane2Dirty && !(await savePane2()) && pane2Dirty) return;
+  if (!(await canClosePane2Tab(i))) return;
   if (pane2Tabs.length === 1) {
     // the last tab closes the split itself
     await setSplit("off");
@@ -1887,8 +1922,8 @@ async function closePane2Tab(i: number) {
 
 async function closeOtherPane2Tabs(i: number) {
   const keep = pane2Tabs[i];
-  if (!keep) return;
-  if (i !== pane2Active) {
+  if (!keep || !(await canClosePane2Tabs(keep))) return;
+  if (pane2Tabs[pane2Active] !== keep) {
     await stashPane2Active();
     pane2Tabs = [keep];
     pane2Active = 0;
@@ -1904,7 +1939,7 @@ async function closeOtherPane2Tabs(i: number) {
 async function moveTabToSplit(i: number) {
   const path = tabs[i]?.path;
   if (!canMoveToSplit(path)) return;
-  if (i === active && dirty && !(await save()) && dirty) return;
+  if (!(await canCloseTab(i))) return;
   await closeTab(i); // frees the file — pane 2 never mirrors pane 1's file
   const existing = pane2Tabs.findIndex((t) => t.path === path);
   if (existing >= 0) return switchPane2Tab(existing);
@@ -1917,7 +1952,7 @@ async function moveTabToSplit(i: number) {
 async function movePane2TabToMain(i: number) {
   const path = pane2Tabs[i]?.path;
   if (!path) return;
-  if (i === pane2Active && pane2Dirty && !(await savePane2()) && pane2Dirty) return;
+  if (!(await canClosePane2Tab(i))) return;
   await closePane2Tab(i);
   setFocusedPane(1);
   const existing = tabs.findIndex((t) => t.path === path);
@@ -2167,7 +2202,13 @@ async function writePane2(path: string, ed: Editor): Promise<boolean> {
   } catch (err) {
     showIssue(`save failed (split pane): ${err}`, [
       { label: "ok", run: hideIssue },
-      { label: "discard my edits", run: () => void reloadPane2() },
+      {
+        label: "discard my edits",
+        run: () => {
+          pane2Dirty = false; // even if the file can't be read back
+          void reloadPane2().catch((e) => showIssue(String(e), [{ label: "ok", run: hideIssue }]));
+        },
+      },
     ]);
     return false;
   }
@@ -4147,7 +4188,7 @@ function openSettingsPanel() {
  * (session restore, a handed-over file, or the first note). */
 async function openRoot(path: string) {
   const switching = root !== null && root !== path;
-  if (switching && !((await canLeave()) && (await canLeavePane2()))) return;
+  if (switching && !((await canCloseTabs()) && (await canClosePane2Tabs()))) return;
   root = path;
   document.body.classList.remove("no-folder");
   $("#folder-name").textContent = baseName(path);
@@ -4776,7 +4817,8 @@ async function init() {
 
   // titlebar buttons + resize grips on desktop; body.web + unload-flush on web
   initWindowChrome({
-    isDirty: () => dirty || pane2Dirty,
+    isDirty: () => dirty || pane2Dirty || [...tabs, ...pane2Tabs].some((t) => t.snap?.dirty),
+    canClose: async () => (await canCloseTabs()) && (await canClosePane2Tabs()),
     save: async () => {
       if (dirty) await save();
       if (pane2Dirty) await savePane2();

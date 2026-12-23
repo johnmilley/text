@@ -26,7 +26,8 @@ move over from `pt` the first time it runs; nothing is deleted. The `.rpm` and
   fresh.
 - **Unsaved edits hold the note open.** If a note can't be saved (it changed on
   disk, or the write failed), opening another file in its place no longer drops
-  the edits: the note stays, with the choice of which version to keep.
+  the edits: the note stays, with the choice of which version to keep. The same
+  goes for closing its tab, the split or the window, and for switching folders.
 - Rearrange the top bar by dragging one icon onto another: they swap. Every
   icon in the group moves now (new, preview, write and settings too), and the
   list in settings swaps by drag as well.
