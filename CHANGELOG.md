@@ -20,6 +20,13 @@ move over from `pt` the first time it runs; nothing is deleted. The `.rpm` and
 - PDF export and print open a **preview** first, with paper size, margins,
   text size, and whether `---` starts a new page. On Linux it shows the real
   pages. Choices are remembered, and either button works from either start.
+- **Undo survives leaving a file.** Reopen a note you had open earlier and it
+  comes back where you left it, with its undo history, in either pane, for the
+  last 30 files until you quit. If the text changed on disk meanwhile, it opens
+  fresh.
+- **Unsaved edits hold the note open.** If a note can't be saved (it changed on
+  disk, or the write failed), opening another file in its place no longer drops
+  the edits: the note stays, with the choice of which version to keep.
 - Rearrange the top bar by dragging one icon onto another: they swap. Every
   icon in the group moves now (new, preview, write and settings too), and the
   list in settings swaps by drag as well.

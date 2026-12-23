@@ -6,7 +6,7 @@ import {
   lineNumbers,
 } from "@codemirror/view";
 import { Compartment, EditorState, type Extension } from "@codemirror/state";
-import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
+import { defaultKeymap, history, historyField, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { highlightSelectionMatches, search, searchKeymap } from "@codemirror/search";
 import {
   autocompletion,
@@ -38,6 +38,7 @@ import { tableNextCell, tableNextRow, tablePrevCell } from "./tables";
 import { blockRenderers, type BlockRenderRuntime } from "./blockrender";
 import { hiddenImage, imageFiles } from "./pasteimage";
 import { livePreview } from "./livepreview";
+import { recallLeftOff, rememberLeftOff, type LeftOff } from "./undomemory";
 
 export interface NoteRef {
   name: string; // file name without extension
@@ -322,6 +323,9 @@ export class Editor {
   private spellcheckOn = false;
   private liveOn = false;
   private currentFile = "";
+  /** The file in the editor (null = none). Not always the pane's current path:
+   * an image or PDF opens over the note without replacing it here. */
+  path: string | null = null;
   private markdownish = true;
 
   constructor(parent: HTMLElement, callbacks: EditorCallbacks) {
@@ -539,17 +543,43 @@ export class Editor {
     ];
   }
 
-  private makeState(content: string, filename: string): EditorState {
-    const state = EditorState.create({ doc: content, extensions: this.extensions() });
+  private makeState(content: string, filename: string, left?: LeftOff | null): EditorState {
+    const extensions = this.extensions();
+    if (left) extensions.push(historyField.init(() => left.history));
+    const state = EditorState.create({
+      doc: left?.doc ?? content,
+      selection: left?.selection,
+      extensions,
+    });
     this.currentFile = filename;
     this.markdownish = isMarkdownish(filename);
     return state;
   }
 
-  /** Open a document: fresh state (own undo history), language by filename. */
-  openDoc(content: string, filename: string) {
-    this.view.setState(this.makeState(content, filename));
-    this.view.scrollDOM.scrollTop = 0; // always open at the top of the file
+  /** Note where the current file is being left, for when it is reopened. */
+  private leave() {
+    if (!this.path) return;
+    const { state } = this.view;
+    rememberLeftOff(this.path, {
+      doc: state.doc,
+      selection: state.selection,
+      history: state.field(historyField),
+      scroll: this.view.scrollSnapshot(),
+    });
+  }
+
+  /** Open a document (null path = nothing open), language by filename. A file
+   * that was open earlier comes back where it was left, with its undo history,
+   * unless its text has changed since; anything else starts at the top. */
+  openDoc(content: string, path: string | null) {
+    this.leave();
+    const filename = path?.split("/").pop() ?? "untitled.md";
+    const left = path ? recallLeftOff(path, content) : null;
+    this.path = path;
+    this.view.setState(this.makeState(content, filename, left));
+    // as an effect, so that a jump to a line right after opening wins
+    if (left) this.view.dispatch({ effects: left.scroll });
+    else this.view.scrollDOM.scrollTop = 0;
     void this.applyLanguage(filename);
   }
 
@@ -560,7 +590,10 @@ export class Editor {
   }
 
   /** Bring a snapshot back (tab switch), restoring scroll once laid out. */
-  restoreSnapshot(snap: { state: EditorState; scrollTop: number }, filename: string) {
+  restoreSnapshot(snap: { state: EditorState; scrollTop: number }, path: string) {
+    this.leave();
+    const filename = path.split("/").pop()!;
+    this.path = path;
     this.view.setState(snap.state);
     this.currentFile = filename;
     this.markdownish = isMarkdownish(filename);
