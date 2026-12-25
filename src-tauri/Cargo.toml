@@ -44,4 +44,5 @@ portable-pty = "0.9.0"
 # same version/feature wry already builds against
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.18"
+lopdf = { version = "0.48.0", default-features = false }
 webkit2gtk = { version = "2.0", features = ["v2_40"] }

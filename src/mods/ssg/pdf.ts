@@ -58,5 +58,5 @@ export async function exportNotePdf(app: TextAPI, path: string): Promise<string 
 
 /** One note on paper, laid out exactly like its PDF. */
 export async function printNote(app: TextAPI, path: string): Promise<string | null> {
-  return app.ui.print(await noteDocument(app, path));
+  return app.ui.print(await noteDocument(app, path), { title: stemOf(baseOf(path)) });
 }

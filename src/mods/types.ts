@@ -184,10 +184,12 @@ export interface TextAPI {
     ): Promise<string | null>;
     /**
      * Print a self-contained HTML document on a printer: the preview sheet,
-     * then the system print dialog. Resolves to a line describing what happened, or `null` if
-     * the user cancelled (where the platform reports it).
+     * where Linux also picks the printer and its options (two-sided, copies…);
+     * elsewhere the system print dialog follows. `title` names the print job.
+     * Resolves to a line describing what happened, or `null` if the user
+     * cancelled (where the platform reports it).
      */
-    print(html: string, opts?: { paper?: "letter" | "a4" }): Promise<string | null>;
+    print(html: string, opts?: { paper?: "letter" | "a4"; title?: string }): Promise<string | null>;
     /** Hand the user a generated file as a browser download (web/PWA). */
     download(name: string, bytes: Uint8Array, mime: string): void;
   };

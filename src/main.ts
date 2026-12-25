@@ -29,7 +29,7 @@ import { onLongPress } from "./longpress";
 import { dragSwap, swapIds, toolbarOrder } from "./toolbar";
 import { FORMAT, footnote, insertPageBreak, type MdAction, TOOLBAR_GROUPS } from "./mdactions";
 import { hideTerminal, initTerminal, newShell, refreshTerminal, showTerminal, terminalOpen } from "./terminal";
-import { type Paper, paperSize, printDocument, printToPrinter, writePdf, writesPdfDirectly } from "./pdfexport";
+import { type Paper, paperSize, printDocument, writesPdfDirectly } from "./pdfexport";
 import { previewDocument } from "./printpreview";
 import { applyTheme, setButtonScale, setEditorFont, setEditorMargin, setFontSize, setLineWidth, setUiFontSize } from "./theme";
 import {
@@ -1016,19 +1016,28 @@ async function previewThenOutput(
     prefer,
   });
   if (!choice) return null;
-  if (choice.action === "print") {
-    const sent = await printToPrinter(choice.html, choice.paper, choice.marginMm);
-    return sent ? "sent to the printer" : null;
-  }
   if (!writesPdfDirectly) {
     await printDocument(choice.html);
-    return "choose “Save as PDF” in the print dialog";
+    return choice.action === "print"
+      ? "sent to the printer"
+      : "choose “Save as PDF” in the print dialog";
+  }
+  if (choice.action === "print") {
+    if (!choice.job) {
+      return (await api.printHtml(choice.html, choice.page)) ? "sent to the printer" : null;
+    }
+    const title = name.replace(/\.pdf$/i, "");
+    await api.printPdf(choice.html, choice.page, { ...choice.job, title });
+    const line = `sent to ${choice.job.printer}`;
+    showIssue(line, [{ label: "ok", run: hideIssue }]);
+    return line;
   }
   const near = opts?.near;
   const dir = near && !isDraft(near) ? parentOf(near) : (root ?? "");
-  const dest = await pickSavePath("Export PDF", dir, name.replace(/[\\/:*?"<>|]/g, "-"));
+  const file = `${name.replace(/\.pdf$/i, "").replace(/[\\/:*?"<>|]/g, "-")}.pdf`;
+  const dest = await pickSavePath("Export PDF", dir, file);
   if (!dest) return null;
-  await writePdf(choice.html, dest, choice.paper, choice.marginMm);
+  await api.exportPdf(choice.html, dest, choice.page);
   await refreshTree();
   showIssue(`saved ${baseName(dest)}`, [
     { label: "open", run: () => (hideIssue(), void newTab(dest)) },
@@ -1044,6 +1053,7 @@ function buildTextApi(): TextAPI {
     appVersion: APP_VERSION,
     currentRoot: () => root,
     config: () => config,
+    // the system dialog does both, with the printer's own options in it
     registerCommand: (cmd) => {
       // every command lands in ACTIONS, so it shows up in the command palette
       // and the shortcut list and can be given a key in config.toml [keys].
@@ -1136,7 +1146,7 @@ function buildTextApi(): TextAPI {
     platform: { desktop: platform.isTauri },
     ui: {
       savePdf: (html, name, opts) => previewThenOutput(html, "pdf", name, opts),
-      print: (html, opts) => previewThenOutput(html, "print", "document.pdf", opts),
+      print: (html, opts) => previewThenOutput(html, "print", opts?.title ?? "document", opts),
       download: (name, bytes, mime) => {
         const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: mime }));
         const a = document.createElement("a");

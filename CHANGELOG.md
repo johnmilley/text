@@ -15,11 +15,18 @@ move over from `pt` the first time it runs; nothing is deleted. The `.rpm` and
   launcher: right-click text for "New note", or run `text --new-note`.
 - **Print** a note on a printer: right-click it for "print…", use
   `Ctrl+Shift+Alt+P`, or find it in settings → help. It is laid out like the
-  note's PDF. On Linux the GTK print dialog lists your printers and remembers
-  the last one you used. Elsewhere it is the system print dialog.
-- PDF export and print open a **preview** first, with paper size, margins,
-  text size, and whether `---` starts a new page. On Linux it shows the real
-  pages. Choices are remembered, and either button works from either start.
+  note's PDF. On Linux the preview has the printer, copies, page range,
+  **two-sided**, colour and pages per side, and prints exactly the pages it
+  shows; "system dialog…" is there for the rest. Elsewhere it is the system
+  print dialog.
+- PDF export and print open a **preview** first, with paper size, orientation,
+  margins, page numbers, font, text size, line spacing, and whether `---`
+  starts a new page. On Linux it shows the real pages. Choices are remembered,
+  and either button works from either start.
+- Web links in a PDF or on paper read as they do in the preview. The addresses
+  can be printed after each link, or numbered and listed at the end.
+- Long code lines wrap in PDFs and print instead of being cut off, and a folder
+  PDF no longer ends on a blank page.
 - **Undo survives leaving a file.** Reopen a note you had open earlier and it
   comes back where you left it, with its undo history, in either pane, for the
   last 30 files until you quit. If the text changed on disk meanwhile, it opens

@@ -1716,50 +1716,58 @@ body.tree-dragging * {
   background: #fff;
 }
 .preview-side {
-  width: 250px;
+  width: 290px;
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  padding: 16px;
+  gap: 12px;
+  padding: 14px 16px;
   border-left: 1px solid var(--border);
+}
+.preview-options {
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
 }
-.preview-option-name {
-  font-size: 0.85em;
-  color: var(--fg-muted);
+.preview-section {
+  padding-bottom: 12px;
+}
+.preview-section > summary {
+  cursor: pointer;
+  padding: 4px 0;
   margin-bottom: 4px;
+  border-bottom: 1px solid var(--border);
+  color: var(--fg-muted);
+  font-size: 0.85em;
 }
-.preview-choices {
+.preview-option {
   display: flex;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  overflow: hidden;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 3px 0;
 }
-.preview-choices button {
-  flex: 1;
-  border-radius: 0;
-  padding: 4px 6px;
+.preview-option-name {
+  font-size: 0.9em;
 }
-.preview-choices button + button {
-  border-left: 1px solid var(--border);
-}
-.preview-choices button.active {
-  background: var(--accent);
-  color: var(--bg);
+.preview-option .set-select,
+.preview-option .set-input {
+  width: 150px;
+  flex-shrink: 0;
+  box-sizing: border-box;
 }
 .preview-status {
   font-size: 0.85em;
   color: var(--fg-muted);
 }
 .modal-buttons.preview-buttons {
-  margin-top: auto;
   padding: 0;
-  flex-direction: column;
-  align-items: stretch;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
 }
 .preview-buttons button {
-  padding: 6px 14px;
+  padding: 6px 8px;
 }
 .preview-buttons button.primary {
   border-color: var(--accent);
@@ -1771,6 +1779,7 @@ body.tree-dragging * {
   }
   .preview-side {
     width: auto;
+    max-height: 60%;
     border-left: none;
     border-top: 1px solid var(--border);
   }

@@ -98,6 +98,16 @@ strips navigation; `_export.css` can extend it the same way:
 }
 ```
 
+Links print as their words. The preview sheet's "web links" option adds the
+addresses to a PDF; to add them when a published page is printed from a
+browser:
+
+```css
+@media print {
+  article a[href^="http"]::after { content: " (" attr(href) ")"; font-size: 0.8em; }
+}
+```
+
 ## What ships in an export
 
 ```

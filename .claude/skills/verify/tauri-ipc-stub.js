@@ -195,6 +195,12 @@ const notHidden = "** stays visible in code **";
     // set window.__previewPdf to the bytes (ArrayBuffer) the preview should draw
     preview_pdf: (args) => { window.__previewArgs = args; return (window.__previewPdf ?? new ArrayBuffer(0)).slice(0); },
     print_html: (args) => { window.__printed = args; return true; },
+    print_pdf: (args) => { window.__printJob = args; },
+    list_printers: () => window.__printers ?? [{ name: "Laser_1", default: false }, { name: "Ink", default: true }],
+    printer_features: ({ name }) =>
+      name === "Ink"
+        ? { duplex: false, sides: "", color: true }
+        : { duplex: true, sides: "two-sided-long-edge", color: false },
     create_dir: () => null,
     collect_notes: () => [],
     search_text: ({ query, opts }) => {

@@ -325,13 +325,9 @@ article input[type="checkbox"] { margin-right: 0.45em; accent-color: var(--accen
   main { max-width: none; padding: 0; }
   article { padding: 0; }
   article a { color: #000; }
-  /* show where external links point — a printed link is otherwise dead */
-  article a[href^="http"]::after {
-    content: " (" attr(href) ")";
-    font-size: 0.8em;
-    color: #444;
-    word-break: break-all;
-  }
+  /* paper can't scroll sideways: wrap long code, let tables fit the page */
+  article pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+  article table { display: table; overflow-wrap: anywhere; }
   article pre, article blockquote, article img, article table { break-inside: avoid; }
   article h1, article h2, article h3 { break-after: avoid; }
   /* a `---` inside a note reads as a slide break when printing/saving as PDF
@@ -339,6 +335,7 @@ article input[type="checkbox"] { margin-right: 0.45em; accent-color: var(--accen
      since it'd otherwise sit right at the page edge */
   article hr { break-after: page; border: none; margin: 0; }
   .page-break { break-after: page; }
+  article > hr:last-child, article > .page-break:last-child { break-after: auto; }
   .footnote-definition { break-inside: avoid; }
 }
 
@@ -351,6 +348,7 @@ article input[type="checkbox"] { margin-right: 0.45em; accent-color: var(--accen
 .pdf-title .pdf-date { color: var(--muted); }
 .pdf-toc { break-after: page; }
 .pdf-page { break-after: page; }
+.pdf-page:last-child { break-after: auto; } /* or the PDF ends on a blank page */
 
 /* -------------------------------------------------------- small screens */
 

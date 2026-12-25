@@ -4,16 +4,15 @@
  * through its "Save as PDF".
  */
 
-import * as api from "./api";
 import { isTauri } from "./platform";
 
 export const writesPdfDirectly =
   isTauri && /Linux/i.test(navigator.platform) && !/Android/i.test(navigator.userAgent);
 
-export type Paper = "letter" | "a4";
+export type Paper = "letter" | "legal" | "a4" | "a5";
 
 /** The configured page size, or the one the user's region prints on. */
-export function paperSize(configured: string): Paper {
+export function paperSize(configured: string): "letter" | "a4" {
   if (configured === "letter" || configured === "a4") return configured;
   const region = new Intl.Locale(navigator.language || "en-US").maximize().region ?? "US";
   return ["US", "CA", "MX", "PH", "CL", "CO", "VE", "GT", "CR", "PA", "DO", "PR"].includes(region)
@@ -40,15 +39,3 @@ export async function printDocument(html: string): Promise<void> {
   win.focus();
   win.print();
 }
-
-/** Print a document to a printer: the GTK dialog on Linux (the app window's own
- * print would take the whole UI with it), the system dialog elsewhere.
- * Resolves to `false` only when the user cancelled and we could tell. */
-export async function printToPrinter(html: string, paper: Paper, margin?: number): Promise<boolean> {
-  if (writesPdfDirectly) return api.printHtml(html, paper, margin);
-  await printDocument(html);
-  return true;
-}
-
-export const writePdf = (html: string, dest: string, paper: Paper, margin?: number) =>
-  api.exportPdf(html, dest, paper, margin);

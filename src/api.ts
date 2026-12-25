@@ -348,14 +348,50 @@ export const openTerminal = (dir: string, terminal: string) =>
   invoke<void>("open_terminal", { dir, terminal });
 
 /** Linux desktop only: lay `html` out straight into a PDF file. */
-export const exportPdf = (html: string, dest: string, paper: string, margin?: number) =>
-  invoke<void>("export_pdf", { html, dest, paper, margin });
-/** Linux desktop: the GTK print dialog for a document. `false` if cancelled. */
-export const printHtml = (html: string, paper: string, margin?: number) =>
-  invoke<boolean>("print_html", { html, paper, margin });
+/** The sheet a document is laid out on (src-tauri/src/pdf.rs `Page`). */
+export interface SheetSpec {
+  paper: string;
+  /** millimetres, all round */
+  margin: number;
+  landscape: boolean;
+  numbers: "none" | "page" | "total";
+}
+export interface Printer {
+  name: string;
+  default: boolean;
+}
+export type Sides = "one-sided" | "two-sided-long-edge" | "two-sided-short-edge";
+export interface PrinterFeatures {
+  duplex: boolean;
+  /** the printer's own default */
+  sides: Sides | "";
+  color: boolean;
+}
+export interface PrintJob {
+  printer: string;
+  title: string;
+  copies: number;
+  sides: Sides | "";
+  /** "1-3,5", or "" for all */
+  pages: string;
+  perSide: number;
+  gray: boolean;
+}
+
+export const exportPdf = (html: string, dest: string, page: SheetSpec) =>
+  invoke<void>("export_pdf", { html, dest, page });
 /** Linux desktop: the PDF `exportPdf` would write, as bytes (for a preview). */
-export const previewPdf = async (html: string, paper: string, margin?: number) =>
-  new Uint8Array(await invoke<ArrayBuffer>("preview_pdf", { html, paper, margin }));
+export const previewPdf = async (html: string, page: SheetSpec) =>
+  new Uint8Array(await invoke<ArrayBuffer>("preview_pdf", { html, page }));
+/** Linux desktop: send the PDF `exportPdf` would write to a printer. */
+export const printPdf = (html: string, page: SheetSpec, job: PrintJob) =>
+  invoke<void>("print_pdf", { html, page, job });
+/** Linux desktop: the system print dialog for a document. `false` if cancelled. */
+export const printHtml = (html: string, page: SheetSpec) =>
+  invoke<boolean>("print_html", { html, page });
+export const listPrinters = () => invoke<Printer[]>("list_printers");
+export const printerFeatures = (name: string) =>
+  invoke<PrinterFeatures>("printer_features", { name });
 
 /** Desktop-only: the clipboard's image as base64 PNG, or null when the
  * clipboard holds no image. WebKitGTK's paste events don't reliably carry

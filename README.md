@@ -57,8 +57,11 @@ combos); `WEBKIT_DISABLE_DMABUF_RENDERER=0` overrides.
   matching, the file's own indentation. ``Ctrl+` `` opens a terminal panel;
   ``Ctrl+Shift+` `` or a right-click opens your own terminal app there.
 - **PDF** — `Ctrl+Alt+P` exports the open note. `Ctrl+Alt+Enter` adds a page
-  break you can see in the editor and the preview. Linux writes the file
-  directly; elsewhere it goes through the print dialog.
+  break you can see in the editor and the preview. A preview offers paper,
+  orientation, margins, page numbers, font, spacing and how links print. Linux
+  writes the file directly; elsewhere it goes through the print dialog.
+- **Print** — `Ctrl+Shift+Alt+P`. On Linux the preview has the printer's
+  options too: copies, page range, two-sided, colour, pages per side.
 - **Footnotes** — `Ctrl+Alt+F` adds the next number and its entry at the end.
 
 - **Editing** — GFM markdown with live styling: tables (Tab/Enter navigate
