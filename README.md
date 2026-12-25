@@ -36,6 +36,7 @@ librsvg2-devel dbus-devel`):
 npm install
 npm run tauri dev      # run
 npm run tauri build    # installers land in src-tauri/target/release/bundle/
+npm test               # drives the interface in headless Chromium
 ```
 
 From a terminal: `text` reopens the last session, `text notes.md` opens (or

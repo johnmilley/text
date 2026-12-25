@@ -56,6 +56,7 @@ pub fn run() {
             use tauri::Manager;
             if matches!(event, tauri::WindowEvent::Destroyed) {
                 window.state::<terminal::Shells>().close_window(window.label());
+                window.state::<watch::WatcherState>().close_window(window.label());
             }
         })
         .setup(|app| {
@@ -127,10 +128,10 @@ pub fn run() {
             latex::compile_latex,
             pdf::export_pdf,
             pdf::print_html,
-            pdf::preview_pdf,
             pdf::print_pdf,
             pdf::list_printers,
             pdf::printer_features,
+            pdf::preview_pdf,
             terminal::term_open,
             terminal::term_write,
             terminal::term_resize,

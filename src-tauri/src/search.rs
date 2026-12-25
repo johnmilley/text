@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 const MAX_RESULTS: usize = 500;
+/// Longer lines are cut here (UTF-16 units).
+const MAX_LINE: usize = 400;
 const MAX_FILE_BYTES: u64 = 4 * 1024 * 1024;
 /// Total text held in the content cache before it is dropped wholesale. A
 /// vault bigger than this simply searches from disk, as it always did.
@@ -17,7 +19,8 @@ pub struct Hit {
     pub path: String,
     pub line: usize,
     pub text: String,
-    /// every match on this line, as [start, end] byte offsets into `text`
+    /// every match on this line, as [start, end] offsets into `text`, counted
+    /// in UTF-16 units because that is how JavaScript indexes a string
     pub matches: Vec<(usize, usize)>,
 }
 
@@ -114,6 +117,27 @@ fn stamp_of(path: &Path) -> Option<(u64, u64)> {
     Some((mtime, len))
 }
 
+/// The line as shown in the results, with every match on it; None if there is
+/// none in the part that is shown.
+fn match_line(line: &str, pattern: &regex::Regex) -> Option<(String, Vec<(usize, usize)>)> {
+    let mut first = pattern.find_iter(line).peekable();
+    first.peek()?; // nearly every line stops here
+    let mut units = 0;
+    let cut = line
+        .char_indices()
+        .find(|(_, c)| {
+            units += c.len_utf16();
+            units > MAX_LINE
+        })
+        .map_or(line.len(), |(i, _)| i);
+    let utf16 = |byte: usize| line[..byte].encode_utf16().count();
+    let matches: Vec<(usize, usize)> = first
+        .take_while(|m| cut == line.len() || m.start() < cut)
+        .map(|m| (utf16(m.start()), utf16(m.end().min(cut))))
+        .collect();
+    (!matches.is_empty()).then(|| (line[..cut].to_string(), matches))
+}
+
 fn grep(root: &str, pattern: &regex::Regex) -> Vec<Hit> {
     let mut files = vec![];
     walk_files(Path::new(root), &mut files);
@@ -124,20 +148,11 @@ fn grep(root: &str, pattern: &regex::Regex) -> Vec<Hit> {
         for (i, line) in content.lines().enumerate() {
             // one row per line carrying *every* match on it, so the count is
             // honest and each occurrence is highlighted
-            let mut matches: Vec<(usize, usize)> = vec![];
-            for m in pattern.find_iter(line) {
-                if m.start() >= 400 {
-                    break;
-                }
-                matches.push((m.start(), m.end().min(400)));
-            }
-            if matches.is_empty() {
-                continue;
-            }
+            let Some((text, matches)) = match_line(line, pattern) else { continue };
             hits.push(Hit {
                 path: path.to_string_lossy().into_owned(),
                 line: i + 1,
-                text: line.chars().take(400).collect(),
+                text,
                 matches,
             });
             if hits.len() >= MAX_RESULTS {
@@ -205,4 +220,33 @@ pub async fn find_backlinks(root: String, target: String) -> Result<Vec<Hit>, St
     .build()
     .map_err(|e| e.to_string())?;
     grep_blocking(root, pattern).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What the results pane highlights: `text` sliced the way JavaScript does.
+    fn marked(line: &str, pattern: &str) -> Vec<String> {
+        let (text, matches) = match_line(line, &regex::Regex::new(pattern).unwrap()).unwrap();
+        let units: Vec<u16> = text.encode_utf16().collect();
+        assert!(units.len() <= MAX_LINE);
+        matches.iter().map(|&(a, b)| String::from_utf16(&units[a..b]).unwrap()).collect()
+    }
+
+    #[test]
+    fn highlights_land_on_the_match_after_accents_and_emoji() {
+        assert_eq!(marked("café — the budget 🎉 budget", "budget"), ["budget", "budget"]);
+        assert_eq!(marked("plain budget", "budget"), ["budget"]);
+    }
+
+    #[test]
+    fn long_lines_are_cut_without_splitting_anything() {
+        let line = format!("{}word tail word", "🎉".repeat(198));
+        assert_eq!(marked(&line, "word"), ["word"]); // 396 units, then 4 fit
+        let line = format!("a{}", "🎉".repeat(300)); // the cut falls inside one
+        assert_eq!(marked(&line, "🎉+")[0].chars().count(), 199);
+        let far = format!("{}word", "é".repeat(400));
+        assert!(match_line(&far, &regex::Regex::new("word").unwrap()).is_none());
+    }
 }

@@ -191,8 +191,9 @@ export interface Backend {
    * notes folder; the web build reads Dropbox's own file revisions, which are
    * strictly better (server-side, and they predate the app).
    *
-   * `snapshotFile` is advisory — it may decline (too soon, unchanged) and
-   * must never fail a save.
+   * A save keeps the version it overwrites by itself. `snapshotFile` is for
+   * text about to be replaced some other way (a reload from disk); it is
+   * advisory, and may decline (too soon, unchanged).
    */
   snapshotFile(path: string, content: string): Promise<boolean>;
   listHistory(path: string): Promise<Version[]>;
@@ -347,7 +348,6 @@ export const compileLatex = (path: string): Promise<LatexResult> =>
 export const openTerminal = (dir: string, terminal: string) =>
   invoke<void>("open_terminal", { dir, terminal });
 
-/** Linux desktop only: lay `html` out straight into a PDF file. */
 /** The sheet a document is laid out on (src-tauri/src/pdf.rs `Page`). */
 export interface SheetSpec {
   paper: string;
@@ -378,6 +378,7 @@ export interface PrintJob {
   gray: boolean;
 }
 
+/** Linux desktop only: lay `html` out straight into a PDF file. */
 export const exportPdf = (html: string, dest: string, page: SheetSpec) =>
   invoke<void>("export_pdf", { html, dest, page });
 /** Linux desktop: the PDF `exportPdf` would write, as bytes (for a preview). */

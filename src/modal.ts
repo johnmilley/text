@@ -262,7 +262,9 @@ export function pick(items: PickerItem[], opts: PickerOpts): Promise<PickerItem 
     });
     render();
     rerenderPicker = () => {
-      if (!done) render();
+      if (done) return;
+      modeItems = opts.modes?.find((m) => m.prefix === modeKey)?.items() ?? [];
+      render();
     };
     input.focus();
     // seeded query (e.g. ">"): caret at the end, ready to type

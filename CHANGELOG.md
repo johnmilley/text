@@ -72,6 +72,21 @@ move over from `pt` the first time it runs; nothing is deleted. The `.rpm` and
 
 ### Fixed
 
+- Text typed while another note, another tab, or a synced version of the open
+  note was still loading could be lost. It is kept, and where it clashes with
+  the version on disk you are asked. A quick switch could also put one note's
+  text in another; and of two notes clicked in a row, the slower one won.
+- **File history** keeps the version a save replaces, so a note's text from
+  before the first edit, and from before a break, can be brought back. "Keep
+  mine" over someone else's version keeps theirs in the history.
+- Deleting a folder or file no longer closes an open note whose name merely
+  starts the same.
+- Search shows the results for what was typed last, and highlights the match
+  in lines with accents or emoji before it.
+- The tag list follows edits.
+- With several windows open, a change in one folder no longer makes the others
+  reload theirs, and a folder no window shows is no longer watched.
+- The Linux program is about a third smaller.
 - All open tabs come back on launch; before, only the last file did.
 - Printing or exporting from a dark desktop no longer gives pale text.
 - Footnotes render in the web build.

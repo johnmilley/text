@@ -336,6 +336,7 @@ pub fn write_file(
         format.encoding = encoding_rs::UTF_8;
         crate::encoding::encode(&content, &format).expect("UTF-8 holds any text")
     });
+    crate::history::before_overwrite(&path, expected_mtime.is_none());
     fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
     // the rename would otherwise replace the target's permissions (a script's
     // executable bit, a private file's 0600) with a new file's defaults

@@ -10,6 +10,11 @@ frontend change can be verified by booting the **real app** in headless
 Chromium with the Tauri IPC layer stubbed — the same seam (`window.__TAURI_INTERNALS__`)
 the Rust core fills in production.
 
+`npm test` runs the regression suite built on this (`tests/ui.mjs`, about 20 s;
+`npm test -- <part of a test's name>` for some of it). Its harness adds a disk
+with real mtimes, save conflicts and artificial delays: put new tests there. For
+a one-off look, or screenshots:
+
 ## Recipe
 
 1. `npm run dev` in the repo root (vite on **http://localhost:1420**, strict port).

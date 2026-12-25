@@ -146,6 +146,19 @@ let tabs: Tab[] = [blankTab()];
 let active = 0;
 const tab = () => tabs[active];
 
+// Reading a file takes time, and meanwhile the pane still shows the note being
+// left: it can be typed in, and something else can be clicked. So every open
+// takes a turn and gives up if a later one has started, and whatever was typed
+// is stored before the text is replaced (see mayShow / letGo).
+let openTurn = 0;
+/** While a tab is coming up: the tab whose note the editor still shows. */
+let leaving: Tab | null = null;
+let activation: Promise<void> | null = null;
+// the same for the split pane
+let pane2Turn = 0;
+let pane2Leaving: P2Tab | null = null;
+let pane2Activation: Promise<void> | null = null;
+
 // split pane: a second editor group beside (or below) the main pane, with its
 // own tab strip. It is window-level — switching tabs in pane 1 leaves it be.
 // Media views (image/audio/pdf) always open in pane 1; pane 2 holds text.
@@ -169,7 +182,13 @@ const expanded = new Set<string>(
 // ---------------------------------------------------------------- helpers
 
 const rel = (path: string) =>
-  root && path.startsWith(root) ? path.slice(root.length).replace(/^\//, "") : path;
+  root && (path === root || isInRoot(path)) ? path.slice(root.length).replace(/^[\\/]/, "") : path;
+
+/** Is `path` the file or folder `target`, or something inside it? A bare
+ * prefix test would take "/notes-old.md" for part of "/notes". */
+const isWithin = (path: string | null, target: string) =>
+  path !== null &&
+  (path === target || (path.startsWith(target) && /[\\/]/.test(path.charAt(target.length))));
 
 const baseName = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 
@@ -466,8 +485,12 @@ async function pickFormat() {
   const flush = second ? savePane2 : save;
   try {
     if (what === "open") {
-      if (!(await flush())) return; // rereading would drop unsaved edits
-      const file = await readDoc(path, name);
+      let file: api.FileContent;
+      do {
+        if (!(await flush())) return; // rereading would drop unsaved edits
+        file = await readDoc(path, name);
+        if ((second ? pane2Path : currentPath) !== path) return;
+      } while (second ? pane2Dirty : dirty);
       (second ? editor2! : editor).openDoc(file.content, path);
       if (second) pane2Mtime = file.mtime;
       else currentMtime = file.mtime;
@@ -1017,6 +1040,7 @@ async function previewThenOutput(
   });
   if (!choice) return null;
   if (!writesPdfDirectly) {
+    // the system dialog does both, with the printer's own options in it
     await printDocument(choice.html);
     return choice.action === "print"
       ? "sent to the printer"
@@ -1053,7 +1077,6 @@ function buildTextApi(): TextAPI {
     appVersion: APP_VERSION,
     currentRoot: () => root,
     config: () => config,
-    // the system dialog does both, with the printer's own options in it
     registerCommand: (cmd) => {
       // every command lands in ACTIONS, so it shows up in the command palette
       // and the shortcut list and can be given a key in config.toml [keys].
@@ -1248,12 +1271,14 @@ async function refreshTree() {
 // history is per tab, like a browser: each tab remembers where it has been,
 // and switching tabs doesn't record anything
 
-let navigating = false; // suppresses recordNav during back/fwd and tab switches
+/** Where a back/forward jump that is still loading is headed. */
+let heading: string | null = null;
 
-/** Push the file being left onto the active tab's back stack (unless this
- * open *is* a back/forward jump or a tab switch). */
+/** Push the file being left onto the active tab's back stack. Back/forward
+ * jumps and tab switches don't come through here. */
 function recordNav(opening: string) {
-  if (navigating || !currentPath || currentPath === opening) return;
+  heading = null;
+  if (!currentPath || currentPath === opening) return;
   const t = tab();
   t.back.push(currentPath);
   if (t.back.length > 100) t.back.shift();
@@ -1269,14 +1294,19 @@ function popExisting(stack: string[]): string | undefined {
 }
 
 function navigate(from: string[], to: string[]) {
+  if (activation) return; // this tab's own file isn't up yet
   const path = popExisting(from);
   if (!path) return;
-  if (currentPath) to.push(currentPath);
+  // a second press before the first has loaded continues from there
+  const at = heading ?? currentPath;
+  if (at) to.push(at);
   if (focusedPane !== 1) setFocusedPane(1); // history belongs to pane 1
   const before = currentPath;
-  navigating = true;
-  void openFile(path).finally(() => {
-    navigating = false;
+  const turn = ++openTurn;
+  heading = path;
+  void openFile(path, turn).finally(() => {
+    if (turn !== openTurn) return;
+    heading = null;
     if (dirty && before && currentPath === before) {
       // held back by unsaved edits: the jump didn't happen
       to.pop();
@@ -1358,18 +1388,36 @@ function syncTab() {
 /** Park the active tab's editor state before switching away from it. The
  * snapshot keeps cursor, scroll, and undo history alive across switches. */
 async function stashActiveTab() {
-  const t = tab();
   if (dirty) await save(); // a conflict leaves it dirty — the snap carries it
-  if (
-    currentPath &&
-    t.path === currentPath &&
-    !viewingImage &&
-    !viewingAudio &&
-    !viewingPdf
-  ) {
-    t.snap = { path: currentPath, mtime: currentMtime ?? -1, dirty, ...editor.snapshot() };
-  }
+  if (leaving) return parkTyped(); // the active tab never came up: nothing of it to park
+  const t = tab();
+  if (currentPath && t.path === currentPath && !viewingMedia()) t.snap = snapCurrent();
+  leaving = t;
   await stashSecondary(t);
+}
+
+const viewingMedia = () => viewingImage || viewingAudio || viewingPdf;
+
+const snapCurrent = (): TabSnap => ({
+  path: currentPath!,
+  mtime: currentMtime ?? -1,
+  dirty,
+  ...editor.snapshot(),
+});
+
+/** Bring the parked snapshot of the tab being left up to date with what was
+ * typed since it was taken. */
+function parkTyped() {
+  const t = leaving;
+  if (!t || !currentPath || t.path !== currentPath || viewingMedia()) return;
+  if (t.snap?.state.doc !== editor.view.state.doc) t.snap = snapCurrent();
+}
+
+/** The pane is about to show something else, right now. */
+function letGo() {
+  parkTyped();
+  leaving = null;
+  window.clearTimeout(autosaveTimer); // it was for the note going away
 }
 
 /** Park the active tab's preview state before switching away. (The split
@@ -1392,37 +1440,29 @@ async function restoreSecondary(t: Tab) {
 
 /** Restore a split-pane snapshot, reconciling with the file on disk the same
  * way tryRestoreSnap does for pane 1. */
-async function restorePane2Snap(s: Pane2Snap) {
+async function restorePane2Snap(s: Pane2Snap, turn: number): Promise<boolean> {
   const onDisk = await api.statMtime(s.path).catch(() => null);
-  if (onDisk === null && !s.dirty) {
-    emptyPane2(); // the file vanished while this tab was backgrounded
-    return;
-  }
+  // disk moved on under us and we hold no unsaved edits — take disk
+  if (!s.dirty && (onDisk === null || onDisk !== s.mtime)) return false;
+  if (!(await mayShow2(turn))) return false;
+  letGo2();
   pane2Path = s.path;
-  if (!s.dirty && onDisk !== s.mtime) {
-    // disk moved on under us and we hold no unsaved edits — take disk
-    const file = await readDoc(s.path);
-    pane2Mtime = file.mtime;
-    pane2Dirty = false;
-    ensureEditor2().openDoc(file.content, s.path);
-  } else {
-    pane2Mtime = s.dirty ? s.mtime : onDisk; // see tryRestoreSnap
-    pane2Dirty = s.dirty;
-    ensureEditor2().restoreSnapshot(s, s.path);
-    if (s.dirty) {
-      window.clearTimeout(pane2SaveTimer);
-      pane2SaveTimer = window.setTimeout(() => void savePane2(), 900);
-    }
-  }
+  pane2Mtime = s.dirty ? s.mtime : onDisk; // see tryRestoreSnap
+  pane2Dirty = s.dirty;
+  ensureEditor2().restoreSnapshot(s, s.path);
+  if (s.dirty) pane2SaveTimer = window.setTimeout(() => void savePane2(), 900);
+  return true;
 }
 
 /** Restore a stashed snapshot if it still matches the file on disk (or holds
  * unsaved edits, which always win — they're the freshest content). */
-async function tryRestoreSnap(t: Tab): Promise<boolean> {
+async function tryRestoreSnap(t: Tab, turn: number): Promise<boolean> {
   const s = t.snap;
   if (!s || !t.path || s.path !== t.path) return false;
   const onDisk = await api.statMtime(t.path).catch(() => null);
   if (!s.dirty && (onDisk === null || onDisk !== s.mtime)) return false;
+  if (!(await mayShow(turn))) return false;
+  letGo();
   hideIssue();
   hideImageView();
   hideAudioView();
@@ -1448,8 +1488,20 @@ async function tryRestoreSnap(t: Tab): Promise<boolean> {
 }
 
 /** Make the active tab's content live: restore its snapshot or open from
- * disk. Never records nav history. */
+ * disk. Never records nav history. A later activation overtakes this one. */
 async function activateTab() {
+  const run = bringUpTab(++openTurn);
+  activation = run;
+  try {
+    await run;
+  } finally {
+    if (activation === run) activation = null;
+  }
+}
+
+async function bringUpTab(turn: number) {
+  heading = null;
+  leaving ??= blankTab(); // the tab was closed: nowhere to park what it held
   renderTabs();
   // start from a clean baseline, then restore this tab's own preview once its
   // pane-1 content is live (below)
@@ -1458,30 +1510,34 @@ async function activateTab() {
   dirty = false;
   window.clearTimeout(autosaveTimer);
   const t = tab();
-  navigating = true;
-  try {
-    if (!t.path) {
+  if (!t.path) {
+    showEmptyTab();
+  } else if (!(await tryRestoreSnap(t, turn))) {
+    if (turn !== openTurn) return;
+    await openFile(t.path, turn);
+    if (turn !== openTurn) return;
+    if (currentPath !== t.path) {
+      // the file is gone (deleted/moved while backgrounded) — empty the tab
+      t.path = null;
+      t.snap = undefined;
       showEmptyTab();
-    } else if (!(await tryRestoreSnap(t))) {
-      await openFile(t.path);
-      if (currentPath !== t.path) {
-        // the file is gone (deleted/moved while backgrounded) — empty the tab
-        t.path = null;
-        t.snap = undefined;
-        showEmptyTab();
-        renderTabs();
-      }
+      renderTabs();
     }
-  } finally {
-    navigating = false;
   }
+  leaving = null;
   await restoreSecondary(t);
 }
 
 async function switchTab(i: number) {
-  if (i === active || !tabs[i]) return;
+  const t = tabs[i];
+  if (i === active || !t) return;
   await stashActiveTab();
-  active = i;
+  if (!tabs.includes(t)) {
+    // closed meanwhile: stay here
+    if (!activation) tab().snap = undefined, leaving = null;
+    return;
+  }
+  active = tabs.indexOf(t);
   await activateTab();
 }
 
@@ -1496,12 +1552,14 @@ async function newTab(path?: string) {
 /** Can tab `i` go away without losing edits? A background tab whose save
  * failed is brought forward first, so its prompt has something to refer to. */
 async function canCloseTab(i: number): Promise<boolean> {
+  while (activation) await activation;
   if (i !== active && tabs[i].snap?.dirty) await switchTab(i);
   return i !== active || canLeave();
 }
 
 /** The same for every tab but `spare`: stops at the first that can't go. */
 async function canCloseTabs(spare?: Tab): Promise<boolean> {
+  while (activation) await activation;
   if (tab() !== spare && !(await canLeave())) return false;
   for (;;) {
     const i = tabs.findIndex((t, j) => j !== active && t !== spare && t.snap?.dirty);
@@ -1511,10 +1569,13 @@ async function canCloseTabs(spare?: Tab): Promise<boolean> {
 }
 
 async function closeTab(i: number) {
-  if (!tabs[i]) return;
+  const t = tabs[i];
+  if (!t) return;
   // a failed/conflicted save keeps the tab open — closing would lose edits
   if (!(await canCloseTab(i))) return;
-  const path = tabs[i].path;
+  i = tabs.indexOf(t);
+  if (i < 0) return;
+  const path = t.path;
   if (path && isDraft(path)) void api.discardEmptyDraft(path).catch(() => {});
   tabs.splice(i, 1);
   if (!tabs.length) {
@@ -1770,6 +1831,8 @@ async function setSplit(mode: "off" | "v" | "h") {
  * if they could not be stored: the split stays open. */
 async function closeSplit(): Promise<boolean> {
   if (!(await canClosePane2Tabs())) return false;
+  pane2Turn++; // anything still loading into it is too late
+  pane2Leaving = null;
   window.clearTimeout(pane2SaveTimer);
   split = "off";
   pane2Tabs = [];
@@ -1840,39 +1903,91 @@ function persistPane2() {
 
 /** Snapshot pane 2's active tab (flushing it to disk first). */
 async function stashPane2Active() {
+  if (pane2Dirty) await savePane2();
+  if (pane2Leaving) return parkTyped2(); // see stashActiveTab
   const t = pane2Tabs[pane2Active];
   if (!t) return;
-  if (pane2Dirty) await savePane2();
   t.path = pane2Path;
-  t.snap =
-    pane2Path && editor2
-      ? { path: pane2Path, mtime: pane2Mtime, dirty: pane2Dirty, ...editor2.snapshot() }
-      : undefined;
+  t.snap = pane2Path && editor2 ? snapPane2() : undefined;
+  pane2Leaving = t;
+}
+
+const snapPane2 = (): Pane2Snap => ({
+  path: pane2Path!,
+  mtime: pane2Mtime,
+  dirty: pane2Dirty,
+  ...editor2!.snapshot(),
+});
+
+/** parkTyped, letGo and mayShow for the split pane. */
+function parkTyped2() {
+  const t = pane2Leaving;
+  if (!t || !editor2 || !pane2Path || t.path !== pane2Path) return;
+  if (t.snap?.state.doc !== editor2.view.state.doc) t.snap = snapPane2();
+}
+
+function letGo2() {
+  parkTyped2();
+  pane2Leaving = null;
+  window.clearTimeout(pane2SaveTimer);
+}
+
+async function mayShow2(turn: number): Promise<boolean> {
+  while (pane2Dirty && pane2Path) {
+    if (await canLeavePane2()) continue;
+    if (!pane2Leaving) return false;
+    parkTyped2();
+    pane2Dirty = false;
+  }
+  return turn === pane2Turn;
 }
 
 /** Make pane 2's active tab live: its snapshot, the file from disk, or empty. */
 async function activatePane2Tab() {
-  const t = pane2Tabs[pane2Active];
+  const run = bringUpPane2Tab(++pane2Turn);
+  pane2Activation = run;
+  try {
+    await run;
+  } finally {
+    if (pane2Activation === run) pane2Activation = null;
+  }
+}
+
+async function bringUpPane2Tab(turn: number) {
+  pane2Leaving ??= { path: null }; // see bringUpTab
+  pane2Dirty = false; // whatever was unsaved is parked with the tab being left
   window.clearTimeout(pane2SaveTimer);
-  if (!t || !t.path) {
+  const t = pane2Tabs[pane2Active];
+  if (t?.path) {
+    if (t.snap?.path === t.path && (await restorePane2Snap(t.snap, turn))) {
+      t.snap = undefined; // live again
+    } else {
+      if (turn !== pane2Turn) return;
+      const there = (await api.statMtime(t.path).catch(() => null)) !== null;
+      if (turn !== pane2Turn) return;
+      const shown = there && (await loadPane2(t.path, turn));
+      if (turn !== pane2Turn) return;
+      t.snap = undefined;
+      if (!shown) t.path = null; // deleted or moved while parked
+    }
+  }
+  if (!t?.path) {
+    letGo2();
     emptyPane2();
-  } else if (t.snap && t.snap.path === t.path) {
-    await restorePane2Snap(t.snap);
-    t.snap = undefined;
-    if (!pane2Path) t.path = null; // vanished while parked
-  } else if ((await api.statMtime(t.path).catch(() => null)) === null) {
-    emptyPane2(); // the file is gone (deleted/moved while parked)
-  } else {
-    await loadPane2(t.path);
   }
   renderPane2Tabs();
   if (focusedPane === 2) setFocusedPane(2); // title, tree row, status follow
 }
 
 async function switchPane2Tab(i: number) {
-  if (i === pane2Active || !pane2Tabs[i]) return;
+  const t = pane2Tabs[i];
+  if (i === pane2Active || !t) return;
   await stashPane2Active();
-  pane2Active = i;
+  if (!pane2Tabs.includes(t)) {
+    if (!pane2Activation) pane2Tabs[pane2Active].snap = undefined, pane2Leaving = null;
+    return; // closed meanwhile
+  }
+  pane2Active = pane2Tabs.indexOf(t);
   await activatePane2Tab();
   setFocusedPane(2);
   editor2?.focus();
@@ -1897,11 +2012,13 @@ async function newPane2Tab(path?: string) {
 
 /** canCloseTab and canCloseTabs for the split pane. */
 async function canClosePane2Tab(i: number): Promise<boolean> {
+  while (pane2Activation) await pane2Activation;
   if (i !== pane2Active && pane2Tabs[i].snap?.dirty) await switchPane2Tab(i);
   return i !== pane2Active || canLeavePane2();
 }
 
 async function canClosePane2Tabs(spare?: P2Tab): Promise<boolean> {
+  while (pane2Activation) await pane2Activation;
   if (pane2Tabs[pane2Active] !== spare && !(await canLeavePane2())) return false;
   for (;;) {
     const i = pane2Tabs.findIndex((t, j) => j !== pane2Active && t !== spare && t.snap?.dirty);
@@ -1911,8 +2028,11 @@ async function canClosePane2Tabs(spare?: P2Tab): Promise<boolean> {
 }
 
 async function closePane2Tab(i: number) {
-  if (!pane2Tabs[i]) return;
+  const t = pane2Tabs[i];
+  if (!t) return;
   if (!(await canClosePane2Tab(i))) return;
+  i = pane2Tabs.indexOf(t);
+  if (i < 0) return;
   if (pane2Tabs.length === 1) {
     // the last tab closes the split itself
     await setSplit("off");
@@ -1970,18 +2090,25 @@ async function movePane2TabToMain(i: number) {
   else await newTab(path);
 }
 
-/** Read `path` from disk into pane 2's editor (the active pane-2 tab). */
-async function loadPane2(path: string): Promise<boolean> {
+/** Read `path` from disk into pane 2's editor (the active pane-2 tab). False
+ * leaves the pane as it was: unreadable, overtaken, or held by edits that
+ * can't be saved. */
+async function loadPane2(path: string, turn: number): Promise<boolean> {
   try {
-    const file = await readDoc(path);
+    let file: api.FileContent;
+    do {
+      if (!(await mayShow2(turn))) return false;
+      file = await readDoc(path);
+      if (turn !== pane2Turn) return false;
+    } while (pane2Dirty && pane2Path); // typed meanwhile: store that first
+    letGo2();
     pane2Path = path;
     pane2Mtime = file.mtime;
     pane2Dirty = false;
     ensureEditor2().openDoc(file.content, path);
     return true;
   } catch (err) {
-    showIssue(String(err), [{ label: "ok", run: hideIssue }]);
-    emptyPane2();
+    if (turn === pane2Turn) showIssue(String(err), [{ label: "ok", run: hideIssue }]);
     return false;
   }
 }
@@ -1997,13 +2124,15 @@ async function openInPane2(path: string) {
   }
   const existing = pane2Tabs.findIndex((t) => t.path === path);
   if (existing >= 0 && existing !== pane2Active) return switchPane2Tab(existing);
-  if (!(await canLeavePane2())) return;
+  while (pane2Activation) await pane2Activation;
+  const turn = ++pane2Turn;
+  if (!(await mayShow2(turn))) return;
   hideIssue();
   if (!pane2Tabs.length) {
     pane2Tabs = [{ path: null }];
     pane2Active = 0;
   }
-  if (await loadPane2(path)) {
+  if (await loadPane2(path, turn)) {
     pane2Tabs[pane2Active] = { path };
     renderPane2Tabs();
     setFocusedPane(2);
@@ -2149,8 +2278,8 @@ async function bulkDelete(paths: string[]) {
   for (const path of paths) {
     try {
       await api.trashPath(path);
-      if (currentPath?.startsWith(path)) closeCurrent();
-      if (pane2Path?.startsWith(path)) emptyPane2();
+      if (isWithin(currentPath, path)) closeCurrent();
+      if (isWithin(pane2Path, path)) emptyPane2();
       forgetLeftOff(path);
     } catch (err) {
       errors.push(`${path.split("/").pop()}: ${err}`);
@@ -2182,7 +2311,6 @@ async function savePane2(): Promise<boolean> {
 async function writePane2(path: string, ed: Editor): Promise<boolean> {
   const doc = ed.view.state.doc;
   try {
-    void api.snapshotFile(path, ed.text).catch(() => {}); // see save()
     const result = await api.writeFile(path, ed.text, pane2Mtime);
     if (pane2Path !== path) return !result.conflict; // closed meanwhile
     if (result.conflict) {
@@ -2194,12 +2322,13 @@ async function writePane2(path: string, ed: Editor): Promise<boolean> {
             void savePane2();
           },
         },
-        { label: "reload from disk", run: () => void reloadPane2() },
+        { label: "reload from disk", run: takeTheirs2 },
       ]);
       return false;
     }
     pane2Mtime = result.mtime;
     noteConversion(path, result.converted_from);
+    if (!platform.isTauri) invalidateNotesMeta(); // see writeCurrent
     if (ed.view.state.doc !== doc) {
       window.clearTimeout(pane2SaveTimer);
       pane2SaveTimer = window.setTimeout(() => void savePane2(), 900);
@@ -2214,19 +2343,22 @@ async function writePane2(path: string, ed: Editor): Promise<boolean> {
       { label: "ok", run: hideIssue },
       {
         label: "discard my edits",
-        run: () => {
-          pane2Dirty = false; // even if the file can't be read back
-          void reloadPane2().catch((e) => showIssue(String(e), [{ label: "ok", run: hideIssue }]));
-        },
+        run: takeTheirs2,
       },
     ]);
     return false;
   }
 }
 
-async function reloadPane2() {
-  if (!pane2Path || !editor2) return;
-  const file = await readDoc(pane2Path);
+async function reloadPane2(): Promise<void> {
+  const path = pane2Path;
+  if (!path || !editor2) return;
+  const doc = editor2.view.state.doc;
+  const file = await readDoc(path);
+  if (pane2Path !== path) return;
+  // typed while it was being read: look again, which asks if need be
+  if (editor2.view.state.doc !== doc) return pane2FsChanged();
+  void api.snapshotFile(path, editor2.text).catch(() => {}); // see checkOpenFile
   pane2Mtime = file.mtime;
   editor2.replaceContent(file.content);
   pane2Dirty = false; // see onFsChanged
@@ -2234,12 +2366,20 @@ async function reloadPane2() {
   renderPane2Tabs();
 }
 
+/** Give up what pane 2 holds for the version on disk. */
+function takeTheirs2() {
+  pane2Dirty = false; // even if the file can't be read back
+  window.clearTimeout(pane2SaveTimer);
+  void reloadPane2().catch((e) => showIssue(String(e), [{ label: "ok", run: hideIssue }]));
+}
+
 function emptyPane2() {
+  const t = pane2Leaving ?? pane2Tabs[pane2Active]; // see closeCurrent
+  pane2Leaving = null;
   pane2Path = null;
   pane2Mtime = null;
   pane2Dirty = false;
   editor2?.openDoc("", null);
-  const t = pane2Tabs[pane2Active];
   if (t) {
     t.path = null;
     t.snap = undefined;
@@ -2248,12 +2388,16 @@ function emptyPane2() {
 }
 
 /** External change handling for the split pane (mirrors the main pane). */
-async function pane2FsChanged() {
-  if (!pane2Path || !editor2) return;
+async function pane2FsChanged(): Promise<void> {
+  while (pane2Saving) await pane2Saving; // our own write isn't news
+  const path = pane2Path;
+  if (!path || !editor2) return;
   let onDisk: number | null;
   try {
-    onDisk = await api.statMtime(pane2Path);
+    onDisk = await api.statMtime(path);
+    if (pane2Path !== path) return;
   } catch {
+    if (pane2Path !== path) return;
     showIssue("the split-pane file was deleted or moved on disk", [
       {
         label: "keep my copy (re-save)",
@@ -2277,7 +2421,7 @@ async function pane2FsChanged() {
           void savePane2();
         },
       },
-      { label: "take theirs", run: () => void reloadPane2() },
+      { label: "take theirs", run: takeTheirs2 },
     ]);
 }
 
@@ -2302,29 +2446,48 @@ function pushRecent(path: string): string[] {
   return [path, ...recentFiles().filter((p) => p !== path)].slice(0, 20);
 }
 
+/** Does the pane hold edits that aren't on disk? */
+const unsaved = () => dirty && currentPath !== null && !viewingMedia();
+
 /** Store the open note before something replaces it in this pane. False means
  * it couldn't be (changed on disk, write failed): stay put, with the prompt
  * save() put up, because the editor holds the only copy of those edits. */
 async function canLeave(): Promise<boolean> {
-  if (!currentPath || !dirty || viewingImage || viewingAudio || viewingPdf) return true;
+  if (!unsaved()) return true;
   if ((await save()) || !dirty) return true;
   closeSidebarDrawer(); // on a phone it would cover the prompt
   return false;
 }
 
-/** The same for the split pane. */
+/** Store all that was typed, then say whether the open that took `turn` may
+ * put its file up. When a tab switch can't store it, the tab being left keeps
+ * it, so a switch is only ever stopped by a later one. */
+async function mayShow(turn: number): Promise<boolean> {
+  while (unsaved()) {
+    if (await canLeave()) continue; // still unsaved if typed in during the save
+    if (!leaving) return false;
+    parkTyped();
+    dirty = false;
+  }
+  return turn === openTurn;
+}
+
+/** canLeave for the split pane. */
 async function canLeavePane2(): Promise<boolean> {
   return !pane2Dirty || (await savePane2()) || !pane2Dirty;
 }
 
-async function openFile(path: string) {
+/** Open `path` where it belongs. `turn` is for back/forward and tab switches,
+ * which have already taken theirs and don't count as navigation. */
+async function openFile(path: string, turn?: number) {
   // video never opens in-app — straight handoff to the system player (no
   // tab, no pane focus change, nothing in the editor moves)
   if (isVideoFile(path)) return openVideo(path);
   if (split !== "off") {
     // a file already showing in the split pane: focus it instead of opening
     // the same document in two editors
-    if (path === pane2Path) {
+    if (path === pane2Path && !pane2Activation) {
+      pane2Turn++; // instead of anything still loading there
       setFocusedPane(2);
       editor2?.focus();
       return;
@@ -2342,15 +2505,23 @@ async function openFile(path: string) {
     }
     if (focusedPane !== 1) setFocusedPane(1);
   }
-  if (isViewableImage(path)) return openImage(path);
-  if (isAudioFile(path)) return openAudio(path);
-  if (isPdfFile(path)) return openPdf(path);
+  if (isViewableImage(path)) return openImage(path, turn);
+  if (isAudioFile(path)) return openAudio(path, turn);
+  if (isPdfFile(path)) return openPdf(path, turn);
   refsTarget = null; // opening a note returns the links pane to its backlinks
-  if (!(await canLeave())) return;
+  const jump = turn !== undefined;
+  turn ??= await takeTurn();
+  if (!(await mayShow(turn))) return;
   hideIssue();
   try {
-    const file = await readDoc(path);
-    recordNav(path);
+    let file: api.FileContent;
+    do {
+      if (!(await mayShow(turn))) return;
+      file = await readDoc(path);
+      if (turn !== openTurn) return;
+    } while (unsaved()); // typed meanwhile: store that first
+    letGo();
+    if (!jump) recordNav(path);
     currentPath = path;
     currentMtime = file.mtime;
     dirty = false;
@@ -2370,19 +2541,36 @@ async function openFile(path: string) {
     closeSidebarDrawer();
     editor.focus();
   } catch (err) {
-    showIssue(String(err), [{ label: "ok", run: hideIssue }]);
+    openFailed(err, turn);
   }
 }
 
-async function openImage(path: string) {
-  if (!(await canLeave())) return;
+/** A tab that is still coming up goes first, so that this open replaces its
+ * file and not the one the pane happens to show yet. */
+async function takeTurn(): Promise<number> {
+  while (activation) await activation;
+  heading = null;
+  return ++openTurn;
+}
+
+function openFailed(err: unknown, turn: number) {
+  if (turn === openTurn) showIssue(String(err), [{ label: "ok", run: hideIssue }]);
+}
+
+async function openImage(path: string, turn?: number) {
+  const jump = turn !== undefined;
+  turn ??= await takeTurn();
+  if (!(await mayShow(turn))) return;
   hideIssue();
   try {
     const src = await loadImage(path);
-    recordNav(path);
-    currentPath = path;
     // tracked so watcher events that aren't real edits don't reload the view
-    currentMtime = await api.statMtime(path).catch(() => null);
+    const mtime = await api.statMtime(path).catch(() => null);
+    if (!(await mayShow(turn))) return;
+    letGo();
+    if (!jump) recordNav(path);
+    currentPath = path;
+    currentMtime = mtime;
     dirty = false;
     viewingImage = true;
     hideTableView();
@@ -2400,7 +2588,7 @@ async function openImage(path: string) {
     void refreshBacklinks();
     refreshPreview();
   } catch (err) {
-    showIssue(String(err), [{ label: "ok", run: hideIssue }]);
+    openFailed(err, turn);
   }
 }
 
@@ -2409,12 +2597,17 @@ function hideImageView() {
   $("#image-view").hidden = true;
 }
 
-async function openAudio(path: string) {
-  if (!(await canLeave())) return;
+async function openAudio(path: string, turn?: number) {
+  const jump = turn !== undefined;
+  turn ??= await takeTurn();
+  if (!(await mayShow(turn))) return;
   hideIssue();
   try {
     const mtime = await api.statMtime(path); // also confirms the file exists
-    recordNav(path);
+    const src = await loadAudio(path);
+    if (!(await mayShow(turn))) return;
+    letGo();
+    if (!jump) recordNav(path);
     currentPath = path;
     currentMtime = mtime;
     dirty = false;
@@ -2431,7 +2624,7 @@ async function openAudio(path: string) {
         { label: "open in system player", run: () => void openPath(path) },
       ]);
     };
-    audio.src = await loadAudio(path);
+    audio.src = src;
     $("#audio-view").hidden = false;
     $("#welcome").style.display = "none";
     rememberFile(path);
@@ -2441,7 +2634,7 @@ async function openAudio(path: string) {
     void refreshBacklinks();
     refreshPreview();
   } catch (err) {
-    showIssue(String(err), [{ label: "ok", run: hideIssue }]);
+    openFailed(err, turn);
   }
 }
 
@@ -2464,13 +2657,21 @@ async function openVideo(path: string) {
   }
 }
 
-async function openPdf(path: string) {
-  if (!(await canLeave())) return;
+async function openPdf(path: string, turn?: number) {
+  const jump = turn !== undefined;
+  turn ??= await takeTurn();
+  if (!(await mayShow(turn))) return;
   hideIssue();
   try {
     const mtime = await api.statMtime(path); // also confirms the file exists
+    if (turn !== openTurn) return;
     await openPdfDoc(path);
-    recordNav(path);
+    if (!(await mayShow(turn))) {
+      if (turn === openTurn) closePdfDoc(); // it stays behind the unsaved note
+      return;
+    }
+    letGo();
+    if (!jump) recordNav(path);
     currentPath = path;
     currentMtime = mtime;
     dirty = false;
@@ -2486,7 +2687,7 @@ async function openPdf(path: string) {
     void refreshBacklinks();
     refreshPreview();
   } catch (err) {
-    showIssue(String(err), [{ label: "ok", run: hideIssue }]);
+    openFailed(err, turn);
   }
 }
 
@@ -2789,10 +2990,6 @@ async function save(): Promise<boolean> {
 async function writeCurrent(path: string): Promise<boolean> {
   const doc = editor.view.state.doc;
   try {
-    // record a version before overwriting. The backend throttles and skips
-    // unchanged content, and a failure here must never stop the save — the
-    // whole point is that it costs the user nothing.
-    void api.snapshotFile(path, editor.text).catch(() => {});
     const result = await api.writeFile(path, editor.text, currentMtime);
     if (currentPath !== path) return !result.conflict; // closed meanwhile
     if (result.conflict) {
@@ -2818,6 +3015,7 @@ async function writeCurrent(path: string): Promise<boolean> {
     if (editor.view.state.doc === doc) dirty = false;
     else scheduleAutosave(); // typed during the save: that part isn't stored yet
     noteConversion(path, result.converted_from);
+    if (!platform.isTauri) invalidateNotesMeta(); // no watcher to report our own save
     if (path === configFilePath) await applyConfigFromDisk();
     updateStatus();
     return true;
@@ -2843,34 +3041,37 @@ function scheduleAutosave() {
 
 // ---------------------------------------------------------------- external changes
 
-async function onFsChanged(paths: string[]) {
-  await refreshTree();
-  invalidateNotesMeta();
+/** `where` is the folder whose watcher saw it. Every window hears about every
+ * watched folder; another window's is only of interest if a file of it is open
+ * here too. */
+async function onFsChanged(paths: string[], where: string | null = root) {
+  if (where === root) {
+    await refreshTree();
+    invalidateNotesMeta();
+  }
   for (const p of paths) invalidateImage(p);
   if (pane2Path && paths.includes(pane2Path)) await pane2FsChanged();
-  if (!currentPath || !paths.includes(currentPath)) return;
-  if (viewingImage || viewingAudio || viewingPdf) {
-    const kind = viewingAudio ? "audio file" : viewingPdf ? "PDF" : "image";
-    const reopen = viewingAudio ? openAudio : viewingPdf ? openPdf : openImage;
-    let onDisk: number;
-    try {
-      onDisk = await api.statMtime(currentPath);
-    } catch {
+  if (currentPath && paths.includes(currentPath)) await checkOpenFile(currentPath);
+}
+
+/** Compare the main pane's file with the one on disk; take that, or ask. The
+ * pane can be typed in or move on during every wait here. */
+async function checkOpenFile(path: string): Promise<void> {
+  while (saving) await saving; // our own write isn't news
+  if (currentPath !== path) return;
+  let onDisk: number;
+  try {
+    onDisk = await api.statMtime(path);
+    if (currentPath !== path) return;
+  } catch {
+    if (currentPath !== path) return;
+    if (viewingMedia()) {
+      const kind = viewingAudio ? "audio file" : viewingPdf ? "PDF" : "image";
       showIssue(`this ${kind} was deleted or moved on disk`, [
         { label: "close it", run: closeCurrent },
       ]);
       return;
     }
-    // only a real content change reloads the view — spurious events would
-    // reset the image tools / restart playback / lose the reading position
-    if (currentMtime !== null && onDisk === currentMtime) return;
-    await reopen(currentPath);
-    return;
-  }
-  let onDisk: number;
-  try {
-    onDisk = await api.statMtime(currentPath);
-  } catch {
     // the open file was deleted or moved externally
     showIssue("this file was deleted or moved on disk", [
       { label: "keep my copy (re-save)", run: () => ((currentMtime = null), void save()) },
@@ -2878,16 +3079,25 @@ async function onFsChanged(paths: string[]) {
     ]);
     return;
   }
+  // only a real content change reloads the view — spurious events would
+  // reset the image tools / restart playback / lose the reading position
   if (currentMtime !== null && onDisk === currentMtime) return;
-  if (!dirty) {
-    const file = await readDoc(currentPath);
+  if (viewingMedia()) {
+    await (viewingAudio ? openAudio : viewingPdf ? openPdf : openImage)(path);
+  } else if (!dirty) {
+    const doc = editor.view.state.doc;
+    const file = await readDoc(path);
+    if (currentPath !== path) return;
+    // typed while it was being read: look again, which asks if need be
+    if (editor.view.state.doc !== doc) return checkOpenFile(path);
+    // what the other version replaces may be nowhere else
+    void api.snapshotFile(path, editor.text).catch(() => {});
     currentMtime = file.mtime;
     editor.replaceContent(file.content);
     dirty = false; // that wasn't the user typing: nothing to write back
     window.clearTimeout(autosaveTimer);
     updateStatus();
   } else {
-    const path = currentPath;
     showIssue("this file changed on disk and you have unsaved edits", [
       {
         label: "keep mine (overwrites)",
@@ -3012,6 +3222,7 @@ async function renderWelcome() {
 
 /** Clear the live views without touching the tab record. */
 function showEmptyTab() {
+  letGo();
   currentPath = null;
   currentMtime = null;
   dirty = false;
@@ -3029,8 +3240,9 @@ function showEmptyTab() {
 
 /** Close the open file: the active tab becomes an empty tab. */
 function closeCurrent() {
+  const t = leaving ?? tab(); // the active tab's own file may still be loading
+  leaving = null;
   showEmptyTab();
-  const t = tab();
   t.path = null;
   t.snap = undefined;
   renderTabs();
@@ -3177,8 +3389,8 @@ async function deleteEntry(entry: api.Entry) {
   const ok = await confirmBox(`move "${entry.name}" to trash?`, "Trash it");
   if (!ok) return;
   await api.trashPath(entry.path);
-  if (currentPath?.startsWith(entry.path)) closeCurrent();
-  if (pane2Path?.startsWith(entry.path)) emptyPane2();
+  if (isWithin(currentPath, entry.path)) closeCurrent();
+  if (isWithin(pane2Path, entry.path)) emptyPane2();
   forgetLeftOff(entry.path);
   await refreshTree();
 }
@@ -3217,30 +3429,26 @@ function currentHeadings(): { label: string; line: number }[] {
  * dataview mod queries. Cached; refreshed in the background when the picker
  * asks for it, because `PickerMode.items()` cannot await. */
 let tagIndex: { tag: string; count: number }[] = [];
-let tagIndexFor = ""; // the tree fingerprint the cache was built from
-let tagIndexLoading = false;
+let tagIndexFrom: Promise<NoteMeta[]> | null = null; // the metadata it was built from
+let tagIndexReady = false;
 
 function refreshTagIndex() {
-  if (!root || tagIndexLoading || tagIndexFor === treeFingerprint) return;
-  tagIndexLoading = true;
-  const want = treeFingerprint;
-  void api
-    .collectNotes(root)
-    .then((notes) => {
-      const counts = new Map<string, number>();
-      for (const note of notes) {
-        for (const tag of new Set(note.tags)) counts.set(tag, (counts.get(tag) ?? 0) + 1);
-      }
-      tagIndex = [...counts]
-        .map(([tag, count]) => ({ tag, count }))
-        .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag));
-      tagIndexFor = want;
-      refreshPicker(); // the `@` list may be on screen with stale rows
-    })
-    .catch(() => {})
-    .finally(() => {
-      tagIndexLoading = false;
-    });
+  if (!root) return;
+  const from = collectNotesCached(); // a new promise once any note has changed
+  if (from === tagIndexFrom) return;
+  tagIndexFrom = from;
+  void from.then((notes) => {
+    if (from !== tagIndexFrom) return;
+    const counts = new Map<string, number>();
+    for (const note of notes) {
+      for (const tag of new Set(note.tags)) counts.set(tag, (counts.get(tag) ?? 0) + 1);
+    }
+    tagIndex = [...counts]
+      .map(([tag, count]) => ({ tag, count }))
+      .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag));
+    tagIndexReady = true;
+    refreshPicker(); // the `@` list may be on screen with stale rows
+  });
 }
 
 /**
@@ -3287,7 +3495,7 @@ async function quickSwitch(initial = "") {
         {
           prefix: "@",
           name: "tags",
-          placeholder: tagIndexFor ? "find a tag…" : "indexing tags…",
+          placeholder: tagIndexReady ? "find a tag…" : "indexing tags…",
           items: () =>
             tagIndex.map((t) => ({
               label: "#" + t.tag,
@@ -3660,7 +3868,12 @@ function initSearchOpts() {
   }
 }
 
+// answers can come back out of order: only the latest question's is shown
+let searchTurn = 0;
+let linksTurn = 0;
+
 async function runSearch() {
+  const turn = ++searchTurn;
   if (!root) return;
   const query = $<HTMLInputElement>("#search-input").value;
   if (!query.trim()) {
@@ -3671,11 +3884,12 @@ async function runSearch() {
   try {
     hits = await api.searchText(root, query, searchOpts);
   } catch {
+    if (turn !== searchTurn) return;
     // half-typed regex — say so instead of blanking the pane
     renderHits($("#search-results"), [], "incomplete pattern");
     return;
   }
-  renderHits($("#search-results"), hits, "no matches");
+  if (turn === searchTurn) renderHits($("#search-results"), hits, "no matches");
 }
 
 /** When set, the links pane shows references to this file (incl. non-note
@@ -3684,9 +3898,11 @@ let refsTarget: string | null = null;
 
 async function refreshBacklinks() {
   if (!$("#pane-links").classList.contains("active")) return;
+  const turn = ++linksTurn;
   if (refsTarget) {
     $("#backlinks-title").textContent = `references to ${refsTarget}`;
     const hits = root ? await api.findBacklinks(root, refsTarget) : [];
+    if (turn !== linksTurn) return;
     renderHits($("#backlinks-results"), hits, "nothing references this file");
     return;
   }
@@ -3698,6 +3914,7 @@ async function refreshBacklinks() {
   const name = stem(currentPath.split("/").pop()!);
   $("#backlinks-title").textContent = `links to [[${name}]]`;
   const hits = await api.findBacklinks(root, name);
+  if (turn !== linksTurn) return;
   renderHits($("#backlinks-results"), hits.filter((h) => h.path !== currentPath),
     "nothing links here yet");
 }
@@ -4199,6 +4416,7 @@ function openSettingsPanel() {
 async function openRoot(path: string) {
   const switching = root !== null && root !== path;
   if (switching && !((await canCloseTabs()) && (await canClosePane2Tabs()))) return;
+  if (switching) openTurn++; // a file still loading belongs to the old folder
   root = path;
   document.body.classList.remove("no-folder");
   $("#folder-name").textContent = baseName(path);
@@ -4844,7 +5062,7 @@ async function init() {
   // outside changes when the window comes back to the front
   window.addEventListener("focus", () => {
     const loose = [currentPath, pane2Path].filter((p): p is string => !!p && !isInRoot(p));
-    if (loose.length && platform.isTauri) void onFsChanged(loose);
+    if (loose.length && platform.isTauri) void onFsChanged(loose, null);
   });
 
   $("#folder-name").addEventListener("click", () => void switchFolder());
@@ -4964,7 +5182,7 @@ async function init() {
     { passive: false },
   );
 
-  await listenFsChanged((paths) => void onFsChanged(paths));
+  await listenFsChanged((paths, where) => void onFsChanged(paths, where));
   if (!platform.isTauri) {
     // a save that failed for want of a connection
     window.addEventListener("online", () => {
