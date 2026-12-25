@@ -2,6 +2,8 @@
 
 ## 1.0.0 (unreleased)
 
+Preview builds of this are numbered 0.9.x.
+
 **The app is called text again.** Settings, themes, drafts, and window state
 move over from `pt` the first time it runs; nothing is deleted. The `.rpm` and
 `.deb` replace the `pt` package.
